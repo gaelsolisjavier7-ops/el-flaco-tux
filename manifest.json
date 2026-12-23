@@ -2,7 +2,7 @@
   "id": "./",
   "name": "El Flaco Tux",
   "short_name": "Flaco Tux",
-  "description": "Alitas, boneless y botanas en Nanchital de Lázaro Cárdenas del Río, Veracruz. Haz tu pedido directo por WhatsApp.",
+  "description": "Smash burgers, boneless y botanas en Nanchital de Lázaro Cárdenas del Río, Veracruz. Haz tu pedido directo por WhatsApp.",
   "lang": "es-MX",
   "dir": "ltr",
   "start_url": "./",
@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait-primary",
-  "theme_color": "#0D0F12",
-  "background_color": "#0D0F12",
+  "theme_color": "#0c3226",
+  "background_color": "#fff9e9",
   "categories": ["food", "shopping", "lifestyle"],
   "icons": [
     {

@@ -1,17 +1,17 @@
 # EL FLACO TUX
 
-**Hamburguesas, Alitas & Botanas - Root de tu antojo**
+**Smash Burgers, Boneless & Papas - Root de tu antojo**
 
-Sitio web de pedidos para **EL FLACO TUX**, en Nanchital de Lázaro Cárdenas del Río, Veracruz. Incluye tablero de productos, carrito dinámico, personalización de platillos y envío del pedido por WhatsApp.
+Sitio web de pedidos para **EL FLACO TUX**, en Nanchital de Lázaro Cárdenas del Río, Veracruz. Incluye catálogo conectado a Cloud Firestore (`productos_tux`), panel de administración en vivo con Google Auth (`/#editar`), carrito interactivo y envío real de pedidos por WhatsApp con registro en Firestore (`pedidos`).
 
 ## Características
 
-- Diseño responsive con modo oscuro/claro.
-- Paleta temática Tux: negro terminal, rojo bandana y amarillo pico.
-- Precios con tipografía monoespaciada **Fira Code**.
-- Filtros, búsqueda y vista detallada de productos.
-- Carrito con cálculo de espera y checkout por WhatsApp.
-- Metadatos SEO y tarjeta Open Graph con la identidad de EL FLACO TUX.
+- Diseño editorial responsive con tipografías locales (**Anton** y **DM Sans**).
+- Catálogo público leído desde Firestore (`productos_tux`) con fallback de imágenes locales.
+- Panel de edición en `/#editar` protegido con Google Authentication (precio, disponibilidad, visibilidad y portada optimizada en WebP/JPEG).
+- Carrito con selección de salsas, extras, notas, modalidad (recoger o domicilio), forma de pago y cálculo en tiempo real.
+- Envío estructurado a WhatsApp (`wa.me/5215638316644`) y registro en segundo plano en la colección `pedidos` de Firestore.
+- Metadatos SEO, tarjeta Open Graph, datos estructurados `Restaurant` y soporte PWA con Service Worker (`sw.js`).
 
 ## Desarrollo
 
@@ -22,62 +22,57 @@ npm run dev
 
 Abre `http://localhost:3000`.
 
+## Comandos
+
+```bash
+npm run dev            # Servidor Express local en http://localhost:3000
+npm run build          # Genera js/catalogo.js a partir de js/products.js
+npm run check:modules  # Verifica imports/exports y declaraciones JS
+npm run lint           # Valida sintaxis de server.js
+npm run set:domain -- https://tudominio.com  # Actualiza URLs absolutas SEO/OG
+npm run make:og        # Regenera tarjeta Open Graph y favicons
+```
+
 ## Estructura
 
 ```text
 .
+├── assets/fonts/    # Fuentes locales Anton y DM Sans (con licencias OFL)
 ├── assets/icons/    # Iconos PWA y favicons
 ├── assets/images/   # Fotos, logo y tarjeta Open Graph
-├── css/style.css    # Estilos y variables de la paleta Tux
-├── js/              # Lógica del menú, carrito y pedidos
-├── scripts/         # Utilidades: bundle, tarjeta OG y cambio de dominio
-├── index.html       # Página principal
+├── css/estilo.css   # Estilos del sitio y del editor
+├── js/
+│   ├── products.js  # Fuente de verdad de plantillas del menú y configuración
+│   ├── catalogo.js  # Generado con `npm run build` (no editar a mano)
+│   ├── app.js       # Lógica de tienda, carrito, checkout y editor
+│   └── acceso.js    # Módulo ES de Firebase (Auth, productos_tux y pedidos)
+├── scripts/         # Utilidades: build-catalogo, check-modules, make-og, set-domain
+├── index.html       # Página principal con SEO, Open Graph y PWA
 ├── manifest.json    # Manifest de la PWA
 ├── sw.js            # Service Worker (caché offline)
+├── vercel.json      # Configuración y redirección /v2 -> /
+├── firebase.json    # Configuración de Hosting y redirección /v2 -> /
 └── server.js        # Servidor Express para desarrollo
 ```
 
+## Catálogo en Firestore y reglas
+
+El editor en `/#editar` y la tienda usan el proyecto Firebase `entre3-finanzas`:
+
+- **Reglas de seguridad:** Asegúrate de publicar las reglas de `productos_tux` y `productos_tux/{id}/fotos/portada` en Firebase Console. **No subas a GitHub** ningún archivo privado de reglas (como `Bloque-Tux-con-fotos.txt`).
+- **Carga inicial:** Si `productos_tux` está vacía, entra a `/#editar`, inicia sesión con la cuenta de Google autorizada y pulsa **Cargar los 19 productos** para crear las fichas iniciales desde `js/catalogo.js`.
+- **Pedidos:** Al confirmar un pedido desde el carrito, se abre WhatsApp de inmediato y se guarda una copia en la colección `pedidos` con `estado: "Pendiente"` y `origen: "web"`.
+
 ## Publicación
 
-El sitio es una PWA instalable y usa URLs absolutas para SEO y para la tarjeta
-que se ve al compartir el enlace por WhatsApp (`canonical`, Open Graph, Twitter,
-datos estructurados, `sitemap.xml` y `robots.txt`).
-
-Mientras no haya dominio definitivo, esas URLs apuntan a un dominio de ejemplo.
-Al publicar, cámbialas todas de una vez:
+Al cambiar de dominio definitivo, actualiza todas las URLs absolutas (`canonical`, Open Graph, Twitter, JSON-LD, `sitemap.xml` y `robots.txt`):
 
 ```bash
 npm run set:domain -- https://tudominio.com
 ```
 
-Después, vuelve a desplegar. Para comprobar la tarjeta en WhatsApp puedes usar el
-[depurador de Facebook](https://developers.facebook.com/tools/debug/) y pulsar
-«Scrape again».
-
-### Regenerar la tarjeta e iconos
-
-Si cambias la foto principal o el logo:
-
-```bash
-npm run make:og
-```
-
-Genera `assets/images/og-el-flaco-tux.jpg` (1200×630, listo para WhatsApp),
-`favicon.ico`, `favicon-16/32/48.png` y `apple-touch-icon-180.png` a partir de
-`scripts/og-card.html`. Usa Edge en modo headless (define `CHROME_PATH` si usas
-otro navegador Chromium).
+Las rutas heredadas `/v2` y `/v2/*` redirigen automáticamente a `/` tanto en Vercel como en Firebase Hosting y en el servidor local.
 
 ### Service Worker
 
-Al publicar cambios en HTML, CSS o JS sube `CACHE_VERSION` en `sw.js` (por
-ejemplo a `'v2'`) y ejecuta `npm run build` si tocaste algo dentro de `js/`.
-
-## Personalización
-
-- Los productos y la configuración del negocio están en `js/products.js`.
-- **Ocultar categorías temporalmente:** en `js/products.js` cambia `CATEGORY_VISIBILITY`
-  (`burgers`, `hotdogs`, `alitas`, `sides`) a `false`/`true`. Los platillos no se
-  borran: solo dejan de mostrarse en el tablero, el buscador y los filtros. Después
-  de cambiarlo ejecuta `npm run build`.
-- Los colores y tipografías se controlan desde `:root` en `css/style.css`.
-- La identidad visual está en `assets/images/el_flaco_tux_logo.svg` y sus versiones PNG.
+Al publicar cambios en HTML, CSS, JS o fuentes, sube `CACHE_VERSION` en `sw.js` (actualmente `'v9'`) y ejecuta `npm run build` si modificaste `js/products.js`.

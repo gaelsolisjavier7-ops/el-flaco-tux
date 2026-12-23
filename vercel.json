@@ -11,6 +11,13 @@
       "continue": true
     },
     {
+      "src": "^/v2(?:/.*)?$",
+      "status": 308,
+      "headers": {
+        "Location": "/"
+      }
+    },
+    {
       "handle": "filesystem"
     },
     {

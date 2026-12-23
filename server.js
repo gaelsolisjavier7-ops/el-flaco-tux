@@ -5,6 +5,11 @@ const app = express();
 const PORT = 3000;
 const HOST = '0.0.0.0';
 
+// Redirect legacy /v2 paths to the root site
+app.get(['/v2', '/v2/*'], (req, res) => {
+  res.redirect(302, '/');
+});
+
 // Serve static assets from the project root directory
 app.use(express.static(__dirname));
 

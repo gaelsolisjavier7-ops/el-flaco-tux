@@ -8,19 +8,22 @@
  * (por ejemplo 'v2') para que los clientes reciban la versión nueva.
  */
 
-const CACHE_VERSION = 'v8';
+const CACHE_VERSION = 'v9';
 const CACHE_NAME = `flaco-tux-${CACHE_VERSION}`;
 
 // Rutas relativas al alcance del SW (raíz del sitio)
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './css/style.css',
-  './js/app.bundle.js',
+  './css/estilo.css',
+  './js/catalogo.js',
+  './js/app.js',
+  './js/acceso.js',
+  './assets/fonts/anton.ttf',
+  './assets/fonts/dm400.ttf',
+  './assets/fonts/dm700.ttf',
   './manifest.json',
   './assets/images/el_flaco_tux_logo.png',
-  './assets/images/tux_logo.png',
-  './assets/images/alitas.png',
   './assets/icons/tux-192.png',
   './assets/icons/tux-512.png'
 ];
@@ -77,7 +80,10 @@ self.addEventListener('fetch', (event) => {
         const fresh = await fetch(request);
         if (fresh && fresh.ok) {
           const cache = await caches.open(CACHE_NAME);
-          cache.put(new Request('./index.html'), fresh.clone());
+          const cacheKey = (url.pathname === '/' || url.pathname === '/index.html')
+            ? new Request('./index.html')
+            : request;
+          cache.put(cacheKey, fresh.clone());
         }
         return fresh;
       } catch (error) {

@@ -7,6 +7,18 @@
       "**/node_modules/**",
       "README.md"
     ],
+    "redirects": [
+      {
+        "source": "/v2",
+        "destination": "/",
+        "type": 301
+      },
+      {
+        "source": "/v2/**",
+        "destination": "/",
+        "type": 301
+      }
+    ],
     "headers": [
       {
         "source": "/sw.js",
@@ -18,7 +30,7 @@
         ]
       },
       {
-        "source": "**/*.@(jpg|jpeg|gif|png|webp|svg|css|js)",
+        "source": "**/*.@(jpg|jpeg|gif|png|webp|svg|css|js|ttf|woff|woff2)",
         "headers": [
           {
             "key": "Cache-Control",
