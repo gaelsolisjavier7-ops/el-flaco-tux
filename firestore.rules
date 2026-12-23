@@ -1,0 +1,403 @@
+// ============================================================================
+// IMPORTANTE — REEMPLAZAR CORREOS ANTES DE DESPLEGAR EN FIREBASE CONSOLE
+// ============================================================================
+// Este archivo se versiona en el repositorio con correos placeholder para
+// proteger la privacidad del equipo. ANTES de pegar o desplegar estas reglas
+// en Firebase Console (proyecto: entre3-finanzas), reemplaza las dos
+// direcciones placeholder en emailSuperAdmin() y emailAdminHamburguesas()
+// (única fuente de verdad para correosPermitidos y RBAC):
+//
+//   1) 'super_admin@example.com'        -> correo Google real del Super Admin
+//   2) 'admin_hamburguesas@example.com' -> correo Google real de Admin Tux
+//
+// Usa siempre minúsculas y NO subas al repositorio las direcciones reales.
+// ============================================================================
+//
+// ============================================================================
+// Assumed Data Model (Proyecto compartido: entre3-finanzas + El Flaco Tux)
+// ============================================================================
+//
+// Collection: usuarios
+// Document ID: {email} (correo en minúsculas)
+// Access: get por propietario en whitelist o super_admin; list/write solo super_admin
+// Fields (panel financiero entre3-finanzas):
+//   - rol / role: string ('super_admin' | 'admin_hamburguesas')
+//
+// Collections: transacciones, insumos, recetas
+// Document ID: {id}
+// Access: read/write exclusivo para esStaff() (panel financiero entre3-finanzas)
+//
+// Collections: inventario_airpods, config
+// Document ID: {id}
+// Access: read/write exclusivo para esSuperAdmin() (panel financiero entre3-finanzas)
+//
+// Collection: productos_tux
+// Document ID: {id} (slug del producto, p. ej. 'smash-tocino')
+// Access: lectura pública si publicado == true; staff lee todo y crea/actualiza; delete bloqueado
+// Fields:
+//   - nombre: string (required, 1..100 chars)
+//   - descripcion: string (required, 0..600 chars)
+//   - categoria: string (required, enum: 'burgers' | 'hotdogs' | 'combos' | 'boneless' | 'sides')
+//   - precioCentavos: int (required, 100..999900)
+//   - fotoUrl: string (required, 0..2048 chars, '' o URL https:// sin espacios)
+//   - fotoVersion: string (optional, '' o hash hex de 32 chars; si existe, fotoUrl debe ser '')
+//   - agotado: bool (required)
+//   - publicado: bool (required)
+//
+// Subcollection Document: productos_tux/{id}/fotos/portada
+// Document ID: 'portada' (documento único por producto)
+// Access: get público solo si el padre está publicado y fotoVersion coincide;
+//         list denegado; staff crea/actualiza/elimina en transacción atómica con el padre
+// Fields:
+//   - version: string (required, 32 chars hex [a-f0-9], igual a getAfter(padre).fotoVersion)
+//   - tipo: string (required, enum: 'image/jpeg' | 'image/webp')
+//   - imagen: bytes (required, 1..163840 bytes / máx. 160 KiB)
+//
+// Collection: pedidos
+// Document ID: auto-generated (addDoc)
+// Access: create público validado estrictamente por pedidoWebValido() (o staff);
+//         read/update/delete exclusivo para esStaff() (contiene PII del cliente)
+// Fields (checkout web El Flaco Tux):
+//   - fecha: timestamp (required, == request.time vía serverTimestamp())
+//   - cliente: map (required) {
+//       nombre: string (2..80 chars),
+//       telefono: string (10..20 chars, formato teléfono),
+//       direccion: string (0..250 chars; >= 5 chars si modalidad == 'delivery')
+//     }
+//   - modalidad: string (required, enum: 'delivery' | 'pickup')
+//   - metodo_pago: string (required, enum: 'Efectivo' | 'Efectivo (Cambio)' | 'Transferencia')
+//   - cambio: string | null (required key, máx. 60 chars si es string)
+//   - notas: string | null (required key, máx. 300 chars si es string)
+//   - productos: list (required, 1..40 ítems; shape validado en primero y último ítem)
+//   - subtotal: number (required, > 0 && <= 50000)
+//   - total: number (required, >= subtotal && <= 50000)
+//   - estado: string (required, exactamente 'Pendiente')
+//   - origen: string (required, exactamente 'web')
+//
+// ============================================================================
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================================
+    // Helper Functions — Identidad, Whitelist y RBAC (entre3-finanzas + Tux)
+    // ========================================================================
+
+    function emailSuperAdmin() {
+      // REEMPLAZAR antes de desplegar en Firebase Console (en minúsculas):
+      return 'super_admin@example.com';
+    }
+
+    function emailAdminHamburguesas() {
+      // REEMPLAZAR antes de desplegar en Firebase Console (en minúsculas):
+      return 'admin_hamburguesas@example.com';
+    }
+
+    function correosPermitidos() {
+      return [emailSuperAdmin(), emailAdminHamburguesas()];
+    }
+
+    function emailActual() {
+      return request.auth != null && request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function estaEnWhitelist() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && emailActual() in correosPermitidos();
+    }
+
+    function rutaPerfil(email) {
+      return /databases/$(database)/documents/usuarios/$(email);
+    }
+
+    function perfilExiste(email) {
+      return exists(rutaPerfil(email));
+    }
+
+    function perfilTieneRol(email, rolEsperado) {
+      let datos = get(rutaPerfil(email)).data;
+      return datos.get('rol', '') == rolEsperado
+        || datos.get('role', '') == rolEsperado;
+    }
+
+    function esSuperAdmin() {
+      return estaEnWhitelist() && (
+        emailActual() == emailSuperAdmin()
+        || (perfilExiste(emailActual()) && perfilTieneRol(emailActual(), 'super_admin'))
+      );
+    }
+
+    function esAdminHamburguesas() {
+      return estaEnWhitelist() && (
+        emailActual() == emailAdminHamburguesas()
+        || (perfilExiste(emailActual()) && perfilTieneRol(emailActual(), 'admin_hamburguesas'))
+      );
+    }
+
+    function esStaff() {
+      return estaEnWhitelist() && (
+        emailActual() == emailSuperAdmin()
+        || emailActual() == emailAdminHamburguesas()
+        || esSuperAdmin()
+        || esAdminHamburguesas()
+      );
+    }
+
+    function propietarioTux() {
+      return esStaff();
+    }
+
+    // ========================================================================
+    // Domain Validators — Catálogo El Flaco Tux y Checkout Web de Pedidos
+    // ========================================================================
+
+    function productoTuxValido(d) {
+      return d.keys().hasAll([
+          'nombre',
+          'descripcion',
+          'categoria',
+          'precioCentavos',
+          'fotoUrl',
+          'agotado',
+          'publicado'
+        ])
+        && d.keys().hasOnly([
+          'nombre',
+          'descripcion',
+          'categoria',
+          'precioCentavos',
+          'fotoUrl',
+          'fotoVersion',
+          'agotado',
+          'publicado'
+        ])
+        && d.get('fotoVersion', '') is string
+        && d.get('fotoVersion', '').size() <= 32
+        && (d.get('fotoVersion', '') == ''
+            || (d.fotoUrl == '' && d.fotoVersion.matches('^[a-f0-9]{32}$')))
+        && d.nombre is string
+        && d.nombre.size() > 0
+        && d.nombre.size() <= 100
+        && d.descripcion is string
+        && d.descripcion.size() <= 600
+        && d.categoria in ['burgers', 'hotdogs', 'combos', 'boneless', 'sides']
+        && d.precioCentavos is int
+        && d.precioCentavos >= 100
+        && d.precioCentavos <= 999900
+        && d.fotoUrl is string
+        && d.fotoUrl.size() <= 2048
+        && (d.fotoUrl == '' || d.fotoUrl.matches('^https://[^\\s]+$'))
+        && d.agotado is bool
+        && d.publicado is bool;
+    }
+
+    function extraPedidoValido(e) {
+      return e is map
+        && e.keys().hasOnly(['id', 'label', 'price'])
+        && e.keys().hasAll(['id', 'label', 'price'])
+        && e.id is string
+        && e.id.size() > 0
+        && e.id.size() <= 50
+        && e.label is string
+        && e.label.size() > 0
+        && e.label.size() <= 80
+        && e.price is number
+        && e.price >= 0
+        && e.price <= 1000;
+    }
+
+    function productoPedidoValido(item) {
+      return item is map
+        && item.keys().hasOnly([
+          'nombre',
+          'cantidad',
+          'precio_unitario',
+          'subtotal',
+          'extras',
+          'exclusiones',
+          'salsa',
+          'nota'
+        ])
+        && item.keys().hasAll([
+          'nombre',
+          'cantidad',
+          'precio_unitario',
+          'subtotal',
+          'extras',
+          'exclusiones',
+          'salsa',
+          'nota'
+        ])
+        && item.nombre is string
+        && item.nombre.size() > 0
+        && item.nombre.size() <= 100
+        && item.cantidad is int
+        && item.cantidad >= 1
+        && item.cantidad <= 99
+        && item.precio_unitario is number
+        && item.precio_unitario > 0
+        && item.precio_unitario <= 12000
+        && item.subtotal is number
+        && item.subtotal > 0
+        && item.subtotal <= 50000
+        && item.extras is list
+        && item.extras.size() <= 10
+        && (item.extras.size() == 0 || extraPedidoValido(item.extras[0]))
+        && item.exclusiones is list
+        && item.exclusiones.size() <= 10
+        && (item.salsa == null || (item.salsa is string && item.salsa.size() <= 100))
+        && (item.nota == null || (item.nota is string && item.nota.size() <= 200));
+    }
+
+    function pedidoWebValido(d) {
+      return d.keys().hasOnly([
+          'fecha',
+          'cliente',
+          'modalidad',
+          'metodo_pago',
+          'cambio',
+          'notas',
+          'productos',
+          'subtotal',
+          'total',
+          'estado',
+          'origen'
+        ])
+        && d.keys().hasAll([
+          'fecha',
+          'cliente',
+          'modalidad',
+          'metodo_pago',
+          'cambio',
+          'notas',
+          'productos',
+          'subtotal',
+          'total',
+          'estado',
+          'origen'
+        ])
+        && d.fecha == request.time
+        && d.estado == 'Pendiente'
+        && d.origen == 'web'
+        && d.modalidad in ['delivery', 'pickup']
+        && d.metodo_pago in ['Efectivo', 'Efectivo (Cambio)', 'Transferencia']
+        && d.cliente is map
+        && d.cliente.keys().hasOnly(['nombre', 'telefono', 'direccion'])
+        && d.cliente.keys().hasAll(['nombre', 'telefono', 'direccion'])
+        && d.cliente.nombre is string
+        && d.cliente.nombre.size() >= 2
+        && d.cliente.nombre.size() <= 80
+        && d.cliente.telefono is string
+        && d.cliente.telefono.size() >= 10
+        && d.cliente.telefono.size() <= 20
+        && d.cliente.telefono.matches('^[0-9+()\\s-]{10,20}$')
+        && d.cliente.direccion is string
+        && d.cliente.direccion.size() <= 250
+        && (d.modalidad != 'delivery' || d.cliente.direccion.size() >= 5)
+        && (d.cambio == null || (d.cambio is string && d.cambio.size() <= 60))
+        && (d.notas == null || (d.notas is string && d.notas.size() <= 300))
+        && d.productos is list
+        && d.productos.size() >= 1
+        && d.productos.size() <= 40
+        && productoPedidoValido(d.productos[0])
+        && (d.productos.size() == 1 || productoPedidoValido(d.productos[d.productos.size() - 1]))
+        && d.subtotal is number
+        && d.subtotal > 0
+        && d.subtotal <= 50000
+        && d.total is number
+        && d.total >= d.subtotal
+        && d.total <= 50000;
+    }
+
+    // ========================================================================
+    // Panel Financiero (entre3-finanzas) — Reglas preservadas
+    // ========================================================================
+
+    match /usuarios/{email} {
+      allow get: if estaEnWhitelist() && (emailActual() == email.lower() || esSuperAdmin());
+      allow list, create, update, delete: if esSuperAdmin();
+    }
+
+    match /transacciones/{transaccion} {
+      allow read, create, update, delete: if esStaff();
+    }
+
+    match /insumos/{insumo} {
+      allow read, create, update, delete: if esStaff();
+    }
+
+    match /recetas/{receta} {
+      allow read, create, update, delete: if esStaff();
+    }
+
+    match /inventario_airpods/{movimiento} {
+      allow read, create, update, delete: if esSuperAdmin();
+    }
+
+    match /config/{documento} {
+      allow read, create, update, delete: if esSuperAdmin();
+    }
+
+    // ========================================================================
+    // El Flaco Tux — Catálogo Público y Portadas Optimizadas
+    // ========================================================================
+
+    match /productos_tux/{id} {
+      allow get, list: if propietarioTux() || resource.data.publicado == true;
+      allow create, update: if propietarioTux() && productoTuxValido(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /productos_tux/{id}/fotos/portada {
+      function padre() {
+        return /databases/$(database)/documents/productos_tux/$(id);
+      }
+
+      function fotoValida(d) {
+        return d.keys().hasOnly(['version', 'imagen', 'tipo'])
+          && d.keys().hasAll(['version', 'imagen', 'tipo'])
+          && d.version is string
+          && d.version.size() == 32
+          && d.version.matches('^[a-f0-9]{32}$')
+          && d.tipo in ['image/jpeg', 'image/webp']
+          && d.imagen is bytes
+          && d.imagen.size() > 0
+          && d.imagen.size() <= 163840
+          && existsAfter(padre())
+          && getAfter(padre()).data.get('fotoVersion', '') == d.version;
+      }
+
+      allow get: if propietarioTux()
+        || (resource != null
+            && exists(padre())
+            && get(padre()).data.get('publicado', false) == true
+            && resource.data.get('version', '') != ''
+            && get(padre()).data.get('fotoVersion', '') == resource.data.get('version', ''));
+      allow list: if false;
+      allow create, update: if propietarioTux() && fotoValida(request.resource.data);
+      allow delete: if propietarioTux()
+        && (!existsAfter(padre()) || getAfter(padre()).data.get('fotoVersion', '') == '');
+    }
+
+    // ========================================================================
+    // El Flaco Tux — Pedidos (Checkout Web Validado + Gestión Staff)
+    // ========================================================================
+
+    match /pedidos/{pedido} {
+      allow create: if esStaff() || pedidoWebValido(request.resource.data);
+      allow read, update, delete: if esStaff();
+    }
+
+    // ========================================================================
+    // Default Deny — Bloqueo total para cualquier otra ruta
+    // ========================================================================
+
+    match /{documento=**} {
+      allow read, write: if false;
+    }
+  }
+}

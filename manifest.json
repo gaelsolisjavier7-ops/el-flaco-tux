@@ -2,7 +2,7 @@
   "id": "./",
   "name": "El Flaco Tux",
   "short_name": "Flaco Tux",
-  "description": "Burguers con carne de res casera, boneless y botanas en Nanchital de Lázaro Cárdenas del Río, Veracruz. Haz tu pedido directo por WhatsApp.",
+  "description": "Burguers con carne 100% de res casera, boneless y botanas en Nanchital de Lázaro Cárdenas del Río, Veracruz. Haz tu pedido directo por WhatsApp.",
   "lang": "es-MX",
   "dir": "ltr",
   "start_url": "./",
@@ -21,10 +21,22 @@
       "purpose": "any"
     },
     {
+      "src": "assets/icons/tux-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
       "src": "assets/icons/tux-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "assets/icons/tux-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "assets/images/tux_logo.png",

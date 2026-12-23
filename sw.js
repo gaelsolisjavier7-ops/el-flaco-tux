@@ -1,39 +1,46 @@
 /**
  * EL FLACO TUX - Service Worker
  * ---------------------------------------------------------------
- * Cachea el shell de la app (HTML, CSS y JS principales) para que el
- * sitio abra sin conexión y cargue rápido en el celular.
+ * Cachea el shell de la app (HTML, CSS, JS y fuentes WOFF2) para
+ * arranque rápido y resiliencia offline.
  *
- * IMPORTANTE: al publicar cambios en el HTML/CSS/JS sube CACHE_VERSION
- * (por ejemplo 'v2') para que los clientes reciban la versión nueva.
+ * Nunca intercepta llamadas a Firebase, Google Auth ni WhatsApp.
  */
 
-const CACHE_VERSION = 'v10';
+const CACHE_VERSION = 'v12';
 const CACHE_NAME = `flaco-tux-${CACHE_VERSION}`;
 
-// Rutas relativas al alcance del SW (raíz del sitio)
 const PRECACHE_URLS = [
   './',
   './index.html',
   './css/estilo.css',
+  './css/404.css',
   './js/catalogo.js',
   './js/app.js',
   './js/acceso.js',
-  './assets/fonts/anton.ttf',
-  './assets/fonts/dm400.ttf',
-  './assets/fonts/dm700.ttf',
+  './assets/fonts/anton.woff2',
+  './assets/fonts/dm400.woff2',
+  './assets/fonts/dm700.woff2',
   './manifest.json',
   './assets/images/el_flaco_tux_logo.png',
   './assets/icons/tux-192.png',
   './assets/icons/tux-512.png'
 ];
 
-// ---------- INSTALL: precache del shell ----------
+const BYPASS_HOSTS = [
+  'googleapis.com',
+  'gstatic.com',
+  'firebaseapp.com',
+  'accounts.google.com',
+  'google.com',
+  'recaptcha.net',
+  'wa.me'
+];
+
+// ---------- INSTALL: precache limpio sin interrumpir sesiones en curso ----------
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    // Se guarda una por una para que un archivo faltante no rompa la
-    // instalación completa del Service Worker.
     await Promise.all(PRECACHE_URLS.map(async (url) => {
       try {
         await cache.add(new Request(url, { cache: 'reload' }));
@@ -45,35 +52,33 @@ self.addEventListener('install', (event) => {
   })());
 });
 
-// ---------- ACTIVATE: limpia versiones anteriores ----------
+// ---------- ACTIVATE: limpia cachés de versiones anteriores ----------
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
     await Promise.all(
       keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
     );
-    await self.clients.claim();
   })());
 });
 
 // ---------- FETCH ----------
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-
-  // Solo GET y solo nuestro propio origen (Google Fonts, Font Awesome,
-  // WhatsApp y Firestore se dejan pasar tal cual).
   if (request.method !== 'GET') return;
 
   let url;
   try {
     url = new URL(request.url);
-  } catch (error) {
+  } catch {
     return;
   }
-  if (url.origin !== self.location.origin) return;
 
-  // 1. Navegación (el HTML): red primero para recibir cambios; si no hay
-  //    conexión, se sirve el index cacheado.
+  // Dejar pasar directo a red cualquier origen externo (Firebase, Google Auth, WhatsApp, etc.).
+  if (url.origin !== self.location.origin) return;
+  if (BYPASS_HOSTS.some((h) => url.hostname.endsWith(h))) return;
+
+  // 1. Navegación HTML: red primero con respaldo offline.
   if (request.mode === 'navigate') {
     event.respondWith((async () => {
       try {
@@ -86,7 +91,7 @@ self.addEventListener('fetch', (event) => {
           cache.put(cacheKey, fresh.clone());
         }
         return fresh;
-      } catch (error) {
+      } catch {
         const cache = await caches.open(CACHE_NAME);
         return (await cache.match('./index.html')) ||
                (await cache.match('./')) ||
@@ -100,8 +105,7 @@ self.addEventListener('fetch', (event) => {
                  request.destination === 'style' ||
                  /\.(?:js|css)$/i.test(url.pathname);
 
-  // 2. CSS y JS: red primero (para no quedarse con una versión vieja),
-  //    con la copia en caché como respaldo.
+  // 2. CSS y JS: red primero para evitar desfase entre módulos ES, con respaldo offline.
   if (isCode) {
     event.respondWith((async () => {
       try {
@@ -111,7 +115,7 @@ self.addEventListener('fetch', (event) => {
           cache.put(request, fresh.clone());
         }
         return fresh;
-      } catch (error) {
+      } catch {
         const cache = await caches.open(CACHE_NAME);
         const cached = await cache.match(request, { ignoreSearch: true });
         return cached || new Response('', { status: 504, statusText: 'Sin conexión' });
@@ -120,8 +124,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Imágenes y demás estáticos: caché primero y actualización en segundo
-  //    plano (stale-while-revalidate).
+  // 3. Fuentes e imágenes locales: caché primero + actualización en segundo plano.
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request, { ignoreSearch: true });

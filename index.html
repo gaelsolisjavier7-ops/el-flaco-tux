@@ -47,6 +47,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Flaco Tux">
 
+<!-- Preload de fuentes críticas -->
+<link rel="preload" href="assets/fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/dm400.woff2" as="font" type="font/woff2" crossorigin>
+
 <link rel="stylesheet" href="css/estilo.css">
 
 <!-- Datos estructurados para Google (negocio local) -->
@@ -89,34 +93,108 @@
 </script>
 </head>
 <body>
-<header><div class="wrap top">
-<a href="#" class="word"><img src="assets/images/el_flaco_tux_logo.png" alt="">EL FLACO TUX</a>
-<nav><a href="#menu">Menú</a><button data-info>Horarios y entrega</button></nav>
-<button data-info aria-label="Ubicación y horario" class="location"><i data-icon="pin"></i><span>Nanchital, Ver.</span></button>
-<button data-cart class="pill black"><i data-icon="bag"></i><span>Mi pedido</span><b id="count">0</b></button>
-</div></header>
+<a class="skip-link" href="#menu">Ir directo al menú</a>
+<header>
+  <div class="wrap top">
+    <a href="#" class="word">
+      <img src="assets/images/el_flaco_tux_logo.png" alt="" width="52" height="52" decoding="async">
+      <span class="word-stack"><span>EL FLACO TUX</span><small class="word-sub">Root de tu antojo</small></span>
+    </a>
+    <nav aria-label="Navegación principal">
+      <a href="#menu">Menú</a>
+      <button type="button" data-info>Horarios y entrega</button>
+    </nav>
+    <button type="button" data-info aria-label="Ubicación y horario en Nanchital" class="location" id="header-status">
+      <i data-icon="pin"></i>
+      <span id="header-status-text">Nanchital, Ver.</span>
+    </button>
+    <button type="button" data-cart class="pill black" aria-label="Abrir mi pedido">
+      <i data-icon="bag"></i>
+      <span>Mi pedido</span>
+      <b id="count" aria-live="polite">0</b>
+    </button>
+  </div>
+</header>
+
 <main>
-<section class="hero">
-<img id="cover" alt="" fetchpriority="high">
-<div class="shade"></div>
-<div class="wrap poster">
-<div class="fav"><i data-icon="fire"></i> Favorita · Carne de res casera</div>
-<h1>Burguer de<br><em>tocino</em><svg class="flash" viewBox="0 0 88 82" aria-hidden="true"><path d="M8 39 14 3 26 7 17 42ZM30 46 69 6 79 17 37 53ZM44 65 84 54 86 67 46 73Z"/></svg></h1>
-<p id="caption"></p>
-<div class="cta"><button class="pill lime" id="featured">Pedir ahora <i data-icon="plus"></i></button>
-<a href="#menu" class="pill outline">Ver menú <i data-icon="down"></i></a></div>
-<div class="sticker"><span>CON PAPAS</span><strong id="cost"></strong><small>MXN</small></div>
-</div>
-</section>
-<section class="wrap" id="menu">
-<div class="row menu-title"><h2>El menú</h2><label class="search"><i data-icon="search"></i><input type="search" id="query" placeholder="Buscar…" aria-label="Buscar en el menú"></label></div>
-<div class="filters" id="tabs"></div><div id="cards"></div>
-</section>
+  <section class="hero" aria-label="Platillo destacado">
+    <img id="cover" src="assets/images/burger_bacon.jpg" alt="Burguer de Tocino con carne 100% de res casera" width="1200" height="900" fetchpriority="high" decoding="async">
+    <div class="shade" aria-hidden="true"></div>
+    <div class="wrap poster">
+      <div class="hero-meta">
+        <div class="fav"><i data-icon="fire"></i> Carne 100% de res casera · Al momento</div>
+        <button type="button" data-info class="status-pill" id="hero-status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="hero-status-text">Jue a Dom · 6:00 p. m. a 12:00 a. m.</span>
+        </button>
+      </div>
+      <h1>Burguer de<br><em>tocino</em><svg class="flash" viewBox="0 0 88 82" aria-hidden="true"><path d="M8 39 14 3 26 7 17 42ZM30 46 69 6 79 17 37 53ZM44 65 84 54 86 67 46 73Z"/></svg></h1>
+      <p class="hero-kicker">Root de tu antojo · Nanchital, Veracruz</p>
+      <p id="caption">Carne 100% de res casera, queso fundido, tocino crujiente, cebolla caramelizada y salsa BBQ. Incluye papas.</p>
+      <div class="cta">
+        <button type="button" class="pill lime" id="featured">Pedir ahora <i data-icon="plus"></i></button>
+        <a href="#menu" class="pill outline">Ver menú <i data-icon="down"></i></a>
+      </div>
+      <div class="sticker" aria-label="Precio con papas">
+        <span>CON PAPAS</span>
+        <strong id="cost">$120</strong>
+        <small>MXN</small>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="menu" aria-labelledby="menu-heading">
+    <div class="menu-bar">
+      <div class="row menu-title">
+        <div>
+          <h2 id="menu-heading">El menú</h2>
+          <p class="menu-sub">Hecho al momento · Burguers de res casera, combos TUX y boneless</p>
+        </div>
+        <label class="search">
+          <i data-icon="search"></i>
+          <input type="search" id="query" placeholder="Buscar burguer, boneless…" aria-label="Buscar en el menú" maxlength="60" autocomplete="off">
+          <button type="button" id="clear-query" class="clear-search" aria-label="Limpiar búsqueda" hidden><i data-icon="x"></i></button>
+        </label>
+      </div>
+      <div class="filters-wrap">
+        <div class="filters" id="tabs" role="tablist" aria-label="Categorías del menú"></div>
+      </div>
+    </div>
+    <div id="cards" aria-live="polite"></div>
+  </section>
 </main>
-<footer><div class="wrap row"><div><strong>EL FLACO TUX</strong><p>Carne 100% de res casera · Nanchital, Veracruz · Jueves a domingo, 6 p. m. a medianoche.</p></div><button id="manage" class="pill black" hidden><i data-icon="edit"></i> Editar menú</button></div></footer>
-<button class="floating pill black" hidden data-cart id="floating"><i data-icon="bag"></i> Ver mi pedido <b></b></button>
-<dialog id="sheet" aria-labelledby="title"><div class="row hd"><h2 id="title"></h2><button id="close" aria-label="Cerrar"><i data-icon="x"></i></button></div><div id="body"></div></dialog>
-<div id="notice" role="status"></div>
+
+<footer>
+  <div class="wrap row">
+    <div>
+      <strong>EL FLACO TUX</strong>
+      <p>Root de tu antojo · Carne 100% de res casera · Nanchital, Veracruz · Jueves a domingo, 6:00 p. m. a medianoche.</p>
+    </div>
+    <button type="button" id="manage" class="pill black" hidden><i data-icon="edit"></i> Editar menú</button>
+  </div>
+</footer>
+
+<button type="button" class="floating pill black" hidden data-cart id="floating" aria-live="polite">
+  <span class="floating-left">
+    <i data-icon="bag"></i>
+    <b id="floating-count">0</b>
+    <span id="floating-total">$0</span>
+  </span>
+  <span class="floating-cta">Ver pedido →</span>
+</button>
+
+<dialog id="sheet" aria-labelledby="title">
+  <div class="sheet-handle" aria-hidden="true"></div>
+  <div class="row hd">
+    <h2 id="title"></h2>
+    <button type="button" id="close" aria-label="Cerrar"><i data-icon="x"></i></button>
+  </div>
+  <div id="body"></div>
+</dialog>
+
+<div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+
 <script src="js/catalogo.js"></script>
 <script src="js/app.js"></script>
-</body></html>
+</body>
+</html>

@@ -14,7 +14,6 @@ export const CATEGORY_VISIBILITY = {
   burgers: true,
   hotdogs: true,
   boneless: true,
-  combos: true,
   sides: true
 };
 
