@@ -89,6 +89,22 @@ export async function guardar(id,prev,edicion,portada){
   });
 }
 
+export async function sincronizarTextos(plantillas){
+  return runTransaction(db,async tx=>{
+    const actuales=await Promise.all(plantillas.map(p=>tx.get(doc(catalog,p.id))));
+    let cambios=0;
+    actuales.forEach((docu,i)=>{
+      if(!docu.exists())return;
+      const actual=docu.data();
+      const p=plantillas[i];
+      if(actual.nombre===p.name && actual.descripcion===p.description)return;
+      tx.set(docu.ref,{...actual,nombre:p.name,descripcion:p.description});
+      cambios++;
+    });
+    return cambios;
+  });
+}
+
 export async function registrarPedido({ name, phone, address, orderType, payment, changeAmount, notes, items, subtotal }) {
   await addDoc(collection(db, 'pedidos'), {
     fecha: serverTimestamp(),

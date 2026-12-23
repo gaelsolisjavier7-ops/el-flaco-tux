@@ -19,7 +19,7 @@ document.querySelectorAll('[data-icon]').forEach(n=>n.innerHTML=icon(n.dataset.i
 const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => '$'+Number(n.toFixed(2)).toLocaleString('es-MX',{minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2});
 const img = p => p.photo || p.image;
-const cats={all:'Todo',burgers:'Hamburguesas',combos:'Combos',boneless:'Boneless',hotdogs:'Hot dogs',sides:'Botanas'};
+const cats={all:'Todo',burgers:'Burguers',combos:'Combos',boneless:'Boneless',hotdogs:'Hot dogs',sides:'Botanas'};
 const clean = s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const products=MENU_DATA.map(p=>({...p,name:p.name.replace(' (combo.sh)',''),sold:false}));
 const product=id=>products.find(p=>p.id===id);
@@ -45,7 +45,7 @@ $('sheet').onclick=e=>{
   if(e.clientY<r.top||e.clientY>r.bottom||e.clientX<r.left||e.clientX>r.right)$('sheet').close();
 };
 document.querySelectorAll('[data-info]').forEach(btn=>btn.onclick=()=>openSheet('Horarios y entrega',
-  '<h3>Nanchital, Veracruz</h3><p>Jueves a domingo de 6 p. m. a medianoche. Cerrado de lunes a miércoles.</p><p>Puedes recoger tu pedido o solicitar entrega a domicilio en Nanchital y zonas cercanas. El costo de envío se confirma según tu colonia.</p>'));
+  '<h3>Nanchital, Veracruz</h3><p>Preparamos nuestras burguers al momento con carne 100% de res casera.</p><p>Jueves a domingo de 6 p. m. a medianoche. Cerrado de lunes a miércoles.</p><p>Puedes recoger tu pedido o solicitar entrega a domicilio en Nanchital y zonas cercanas. El costo de envío se confirma según tu colonia.</p>'));
 function render(){
   document.querySelector('.hero').hidden=!special.visible;
   $('cover').dataset.cover=special.id;
@@ -56,7 +56,7 @@ function render(){
   $('featured').innerHTML=special.sold?'Agotada':'Pedir ahora '+icon('plus');
   const q=clean($('query').value.trim());
   const list=products.filter(p=>p.visible&&(category==='all'||p.category===category)&&
-     clean([p.name,p.description,cats[p.category],...(p.sauces||[])].join(' ')).includes(q));
+     clean([p.name,p.description,cats[p.category],p.category==='burgers'?'hamburguesas':'',...(p.sauces||[])].join(' ')).includes(q));
   $('cards').innerHTML=list.map(p=>`
     <button class="card" data-product="${p.id}" ${p.sold?'disabled':''}>
       <img data-cover="${p.id}" src="${esc(img(p))}" alt="" loading="lazy">
@@ -324,7 +324,7 @@ function actualizar(map){
     const orig=original(p);
     Object.assign(p,{visible:r?.publicado===true,price:r?r.precioCentavos/100:orig.price,
       sold:r?.agotado===true,version:r?.fotoVersion||'',photo:r?.fotoUrl?.startsWith('https://')?r.fotoUrl:'',
-      name:r?.nombre||orig.name.replace(' (combo.sh)',''),description:r?.descripcion??orig.description});
+      name:orig.name.replace(' (combo.sh)',''),description:orig.description});
   });
   estado=products.some(p=>p.visible)?'':'Todavía no hay productos publicados.';
   for(let i=bag.length-1;i>=0;i--)if(!bag[i].p.visible||bag[i].p.sold)bag.splice(i,1);
@@ -361,10 +361,15 @@ async function publico(){
 function manager(msg=''){
   if(!ownerId)return askAccess();
   const pendientes=products.filter(p=>!registros.has(p.id));
+  const desactualizados=products.filter(p=>{
+    const r=registros.get(p.id);
+    return r && (r.nombre!==p.name || r.descripcion!==p.description);
+  });
   const texto=pendientes.length===products.length?'Cargar los 19 productos':'Agregar '+pendientes.length+' faltantes';
   openSheet('Editar menú',`<div class="row"><button id="visit" class="pill lime">Vista previa</button><button id="leave" class="link">Cerrar sesión</button></div>
   <p class="muted">Los cambios se guardan en Firestore. Cualquier persona puede consultar los productos publicados y sus fotos.</p>
   ${pendientes.length?`<button class="pill full black" id="seed">${texto}</button>`:''}
+  ${desactualizados.length?`<button class="pill full black" id="syncTexts">Actualizar nombres y descripciones en Firebase</button>`:''}
   <p role="status" id="managerStatus">${esc(msg)}</p>
   <div class="row"><label class="search"><i>${icon('search')}</i><input id="find" type="search" placeholder="Buscar producto" aria-label="Buscar producto"></label>
   <button class="link" id="sync">Actualizar</button></div><div id="items"></div>`);
@@ -374,6 +379,16 @@ function manager(msg=''){
   $('sync').onclick=async()=>{
     try{await refrescar(true);if(status.isConnected)manager('Catálogo actualizado.')}
     catch(e){status.textContent=avisoError(e)}
+  };
+  if($('syncTexts'))$('syncTexts').onclick=async e=>{
+    if(!confirm('¿Actualizar nombres y descripciones en Firestore para '+desactualizados.length+' productos? Se conservarán precios, fotos, stock y visibilidad.'))return;
+    e.currentTarget.disabled=true;status.textContent='Actualizando textos en Firestore…';
+    try{
+      const n=await authClient.sincronizarTextos(desactualizados);
+      if(!ownerId)return;
+      await refrescar(true);
+      if(status.isConnected)manager(n+' productos actualizados.');
+    }catch(err){status.textContent=avisoError(err);if($('syncTexts'))$('syncTexts').disabled=false}
   };
   if($('seed'))$('seed').onclick=async e=>{
     if(!confirm('¿Crear y publicar en productos_tux las '+pendientes.length+' fichas faltantes con sus precios del menú original? Serán de lectura pública. Los productos existentes se conservarán.'))return;
@@ -430,7 +445,7 @@ function edit(p){
   };
   form.onsubmit=async e=>{
     e.preventDefault();if(store.disabled||!ownerId)return;
-    const data={precioCentavos:Math.round(Number($('price').value)*100),agotado:$('stock').value==='no',publicado:$('visible').checked};
+    const data={nombre:p.name,descripcion:p.description,precioCentavos:Math.round(Number($('price').value)*100),agotado:$('stock').value==='no',publicado:$('visible').checked};
     if(!data.publicado && previo.publicado && !confirm('¿Ocultar el producto y su foto en el catálogo?'))return;
     if(data.publicado && (!previo.publicado||cambio!==undefined) && !confirm('¿Guardar este producto y dejar su foto visible para los clientes?'))return;
     const uid=ownerId;
@@ -464,6 +479,7 @@ const responses={
 };
 function resetEditor(){
   ownerId=null;
+  $('manage').hidden=true;
   revision++;fotos.clear();
   actualizar(new Map([...registros].filter(([,r])=>r.publicado===true)));
   bag.length=0;refreshBag();render();
@@ -507,6 +523,7 @@ async function askAccess(){
       try{await refrescar(true)}catch(e){
         ownerId=null;await authClient.salir();throw e;
       }
+      $('manage').hidden=false;
       if(ownerId===uid && google.isConnected && $('sheet').open)manager();
     }catch(err){
       status.textContent=responses[err.code]||'No pudimos confirmar el acceso. Comprueba tu cuenta, la conexión y las reglas de Firebase.';

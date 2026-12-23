@@ -1,6 +1,6 @@
 /**
  * BASE DE DATOS DE PRODUCTOS - EL FLACO TUX
- * Smash Burgers, Boneless & Papas - Root de tu antojo
+ * Burguers de Res Casera, Boneless & Papas - Root de tu antojo
  * Datos basados fielmente en el menú del negocio
  */
 
@@ -27,46 +27,46 @@ const ALL_MENU_DATA = [
     price: 230,
     badge: "Destacado",
     aspectClass: "pin-aspect-tall",
-    description: "1 Smash Clásica + Boneless (5 pz) + Dedos de Queso (5 pz). Incluye papas.",
+    description: "1 Burguer Clásica de carne de res casera + Boneless (5 pz) + Dedos de Queso (5 pz). Incluye papas.",
     includes: "🍟 Incluye porción de papas",
     image: "assets/images/burger_combo.jpg",
     popular: true,
     isShareable: true
   },
 
-  // --- SECCIÓN HAMBURGUESAS (Todas incluyen papas) ---
+  // --- SECCIÓN BURGUERS DE RES CASERA (Todas incluyen papas) ---
   {
     id: "smash-clasica",
-    name: "Smash Clásica",
+    name: "Burguer Clásica",
     category: "burgers",
     price: 100,
     badge: "Clásica",
     aspectClass: "pin-aspect-standard",
-    description: "Carne de res, doble queso americano, cebolla caramelizada y aderezo. Incluye papas.",
+    description: "Carne 100% de res casera, doble queso americano, cebolla caramelizada y aderezo. Incluye papas.",
     includes: "🍟 Incluye porción de papas",
     image: "assets/images/burger_fries.jpg",
     popular: false
   },
   {
     id: "smash-tocino",
-    name: "Smash de Tocino",
+    name: "Burguer de Tocino",
     category: "burgers",
     price: 120,
     badge: "Favorita",
     aspectClass: "pin-aspect-portrait",
-    description: "Carne de res, queso, tocino crujiente, cebolla caramelizada y salsa BBQ. Incluye papas.",
+    description: "Carne 100% de res casera, queso fundido, tocino crujiente, cebolla caramelizada y salsa BBQ. Incluye papas.",
     includes: "🍟 Incluye porción de papas",
     image: "assets/images/burger_bacon.jpg",
     popular: true
   },
   {
     id: "smash-hawaiana",
-    name: "Smash Hawaiana",
+    name: "Burguer Hawaiana",
     category: "burgers",
     price: 125,
     badge: "Tropical",
     aspectClass: "pin-aspect-standard",
-    description: "Carne de res, queso, piña asada, tocino crujiente y aderezo. Incluye papas.",
+    description: "Carne 100% de res casera, queso fundido, piña asada, tocino crujiente y aderezo. Incluye papas.",
     includes: "🍟 Incluye porción de papas",
     image: "assets/images/burger_special.jpg",
     popular: false
@@ -183,7 +183,7 @@ const ALL_MENU_DATA = [
     price: 160,
     badge: "Ahorra $20",
     aspectClass: "pin-aspect-standard",
-    description: "Burger sencilla + 5 pz boneless. El que lo puede todo. Elige tu salsa favorita.",
+    description: "Burguer sencilla de carne de res casera + 5 pz boneless. El que lo puede todo. Elige tu salsa favorita.",
     includes: "Sin papas • Combo TUX",
     image: "assets/images/burger_combo.jpg",
     popular: true,
@@ -223,7 +223,7 @@ const ALL_MENU_DATA = [
     price: 499,
     badge: "Ahorra $61",
     aspectClass: "pin-aspect-standard",
-    description: "25 pz boneless + 2 burgers sencillas + aros de cebolla. Para toda la banda. Elige tu salsa favorita.",
+    description: "25 pz boneless + 2 burguers sencillas de carne de res casera + aros de cebolla. Para toda la banda. Elige tu salsa favorita.",
     includes: "Sin papas • Combo TUX",
     image: "assets/images/burger_combo.jpg",
     popular: false,
@@ -290,22 +290,22 @@ export const CUSTOM_OPTIONS = {
   extras: [
     { id: "extra-queso", label: "Extra Queso de Hebra", price: 15 },
     { id: "extra-tocino", label: "Extra Tocino Crujiente", price: 20 },
-    { id: "extra-carne", label: "Carne Extra (Burger)", price: 35 }
+    { id: "extra-carne", label: "Carne Extra de Res Casera (Burguer)", price: 35 }
   ]
 };
 
 // Configuración general del negocio
 export const STORE_CONFIG = {
   name: "EL FLACO TUX",
-  tagline: "Smash Burgers, Boneless & Papas - Root de tu antojo",
-  specialties: "Smash Burgers • Boneless • Botanas",
+  tagline: "Burguers de Res Casera, Boneless & Papas - Root de tu antojo",
+  specialties: "Burguers de Res Casera • Boneless • Botanas",
   phone: "+52 56 3831 6644",
   whatsappNumber: "5215638316644",
   currency: "$",
   location: "Nanchital de Lázaro Cárdenas del Río, Veracruz",
   deliveryZoneText: "Nanchital y zonas conurbadas",
   deliveryNote: "🛵 Envíos a domicilio en Nanchital de Lázaro Cárdenas del Río con costo adicional según colonia",
-  promoHero: "🔥 Smash Burgers con bordes crujientes y boneless al momento con BBQ, Mango Habanero o Parmesano.",
+  promoHero: "🔥 Burguers con carne 100% de res casera y boneless al momento con BBQ, Mango Habanero o Parmesano.",
   hours: {
     openHour: 18, // 6:00 PM
     closeHour: 24, // 12:00 AM

@@ -1,6 +1,6 @@
 # EL FLACO TUX
 
-**Smash Burgers, Boneless & Papas - Root de tu antojo**
+**Burguers de Res Casera, Boneless & Papas - Root de tu antojo**
 
 Sitio web de pedidos para **EL FLACO TUX**, en Nanchital de Lázaro Cárdenas del Río, Veracruz. Incluye catálogo conectado a Cloud Firestore (`productos_tux`), panel de administración en vivo con Google Auth (`/#editar`), carrito interactivo y envío real de pedidos por WhatsApp con registro en Firestore (`pedidos`).
 
@@ -60,6 +60,7 @@ npm run make:og        # Regenera tarjeta Open Graph y favicons
 El editor en `/#editar` y la tienda usan el proyecto Firebase `entre3-finanzas`:
 
 - **Reglas de seguridad:** Asegúrate de publicar las reglas de `productos_tux` y `productos_tux/{id}/fotos/portada` en Firebase Console. **No subas a GitHub** ningún archivo privado de reglas (como `Bloque-Tux-con-fotos.txt`).
+- **Acceso al editor:** El botón «Editar menú» está oculto en la página pública. Para administrar el catálogo entra directamente a `/#editar`.
 - **Carga inicial:** Si `productos_tux` está vacía, entra a `/#editar`, inicia sesión con la cuenta de Google autorizada y pulsa **Cargar los 19 productos** para crear las fichas iniciales desde `js/catalogo.js`.
 - **Pedidos:** Al confirmar un pedido desde el carrito, se abre WhatsApp de inmediato y se guarda una copia en la colección `pedidos` con `estado: "Pendiente"` y `origen: "web"`.
 

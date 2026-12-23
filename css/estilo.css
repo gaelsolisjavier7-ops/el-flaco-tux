@@ -101,7 +101,7 @@ input[type=checkbox],input[type=radio]{accent-color:var(--green);height:18px;wid
 .shade{background:linear-gradient(0deg,#082b20 0%,#082b20f0 14%,#082b20b0 35%,transparent 73%),linear-gradient(65deg,#072719b0,transparent 80%)}
 .poster{padding:clamp(120px,39vw,210px) 0 22px}
 .fav{font-size:11px;letter-spacing:.07em;text-shadow:0 1px 4px black}
-h1{font-size:clamp(48px,14.2vw,82px);margin:9px 0 10px;line-height:1.03}
+h1{font-size:clamp(44px,13vw,78px);margin:9px 0 10px;line-height:1.03}
 .poster p{max-width:100%;font-size:14px}
 .sticker{width:clamp(88px,24vw,116px);bottom:auto;right:0;top:15px;gap:1px}
 .sticker span,.sticker small{font-size:8px}.sticker strong{font-size:28px}
