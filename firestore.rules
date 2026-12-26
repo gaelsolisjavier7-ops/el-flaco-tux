@@ -25,7 +25,19 @@
 //
 // Collections: transacciones, insumos, recetas
 // Document ID: {id}
-// Access: read/write exclusivo para esStaff() (panel financiero entre3-finanzas)
+// Access: read/write exclusivo para esStaff() (panel financiero entre3-finanzas y control operativo Tux)
+//
+// Collection: ventas
+// Document ID: auto-generated / {venta}
+// Access: read/create/update/delete exclusivo para esStaff() (POS privado El Flaco Tux)
+// Fields (registro de ventas POS y corte diario):
+//   - fecha, items, total, metodo_pago, origen, descuentos, anulada, etc.
+//
+// Collection: movimientos
+// Document ID: auto-generated / {movimiento}
+// Access: read/create/update/delete exclusivo para esStaff() (Gastos, Salarios y compras de inventario Tux)
+// Fields (salarios, gastos frecuentes como Verdura/Gas/Aceite/Hielo/Desechables y compras de insumos):
+//   - fecha, tipo, categoria, descripcion, monto, metodo_pago, insumoId, cantidad, etc.
 //
 // Collections: inventario_airpods, config
 // Document ID: {id}
@@ -390,6 +402,18 @@ service cloud.firestore {
     match /pedidos/{pedido} {
       allow create: if esStaff() || pedidoWebValido(request.resource.data);
       allow read, update, delete: if esStaff();
+    }
+
+    // ========================================================================
+    // El Flaco Tux — Control Operativo Privado (POS, Gastos, Salarios y Corte)
+    // ========================================================================
+
+    match /ventas/{venta} {
+      allow read, create, update, delete: if esStaff();
+    }
+
+    match /movimientos/{movimiento} {
+      allow read, create, update, delete: if esStaff();
     }
 
     // ========================================================================

@@ -2064,8 +2064,12 @@ publico();
 if (new URLSearchParams(location.search).get('view') === 'menu') {
   $('menu').scrollIntoView();
 }
+if (location.hash === '#control') {
+  location.replace('control.html');
+}
 if (location.hash === '#editar') askAccess();
 window.addEventListener('hashchange', () => {
+  if (location.hash === '#control') location.replace('control.html');
   if (location.hash === '#editar') askAccess();
 });
 

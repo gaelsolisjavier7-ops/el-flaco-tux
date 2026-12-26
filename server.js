@@ -25,6 +25,7 @@ const BASE_CSP = [
 
 const ALLOWED_ROOT_FILES = new Set([
   '/index.html',
+  '/control.html',
   '/404.html',
   '/manifest.json',
   '/sw.js',
@@ -59,6 +60,11 @@ app.get(['/', '/index.html'], (req, res) => {
   res.sendFile(path.join(ROOT, 'index.html'));
 });
 
+app.get(['/control', '/control/'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, max-age=0');
+  res.sendFile(path.join(ROOT, 'control.html'));
+});
+
 // Lista blanca estricta de archivos públicos (sin directory listing ni path traversal)
 app.get('*', (req, res) => {
   let decodedPath;
@@ -85,7 +91,12 @@ app.get('*', (req, res) => {
     if (err || !stat.isFile()) {
       return res.status(404).sendFile(path.join(ROOT, '404.html'));
     }
-    if (normalized === '/sw.js') {
+    if (
+      normalized === '/sw.js' ||
+      normalized === '/control.html' ||
+      normalized === '/css/control.css' ||
+      normalized.startsWith('/js/control')
+    ) {
       res.setHeader('Cache-Control', 'no-cache, max-age=0');
     } else if (/^\/assets\/fonts\/.+\.(?:woff2|ttf)$/i.test(normalized)) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
