@@ -7,7 +7,7 @@
  * Nunca intercepta llamadas a Firebase, Google Auth ni WhatsApp.
  */
 
-const CACHE_VERSION = 'v12';
+const CACHE_VERSION = 'v13';
 const CACHE_NAME = `flaco-tux-${CACHE_VERSION}`;
 
 const PRECACHE_URLS = [
@@ -74,9 +74,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Dejar pasar directo a red cualquier origen externo (Firebase, Google Auth, WhatsApp, etc.).
+  // Dejar pasar directo a red cualquier origen externo y las rutas proxy de Firebase Auth.
   if (url.origin !== self.location.origin) return;
   if (BYPASS_HOSTS.some((h) => url.hostname.endsWith(h))) return;
+  if (url.pathname.startsWith('/__/auth/') || url.pathname.startsWith('/__/firebase/')) return;
 
   // 1. Navegación HTML: red primero con respaldo offline.
   if (request.mode === 'navigate') {

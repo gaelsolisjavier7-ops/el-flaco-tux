@@ -10,9 +10,15 @@ import {getFirestore, getDocsFromServer, query, limit, collection, where, doc, g
 // Clave pública de sitio (reCAPTCHA Enterprise creada en el proyecto `entre3-finanzas`).
 const APP_CHECK_SITE_KEY = '6Lc_pE4uAAAAALkemQcbux12paS3Pk3_3qoqkeVP';
 
+// En producción (Vercel), usar el mismo origen como authDomain vía proxy /__/auth/*
+// evita el bloqueo por almacenamiento particionado (ITP) en Safari y Chrome sobre iOS.
+const authDomain = location.hostname === 'el-flaco-tux.vercel.app'
+  ? location.hostname
+  : 'entre3-finanzas.firebaseapp.com';
+
 const app = initializeApp({
   apiKey: "AIzaSyCYmj4iaPU-Ku6edzajvJXJtnX0qSSqTO4",
-  authDomain: "entre3-finanzas.firebaseapp.com",
+  authDomain,
   projectId: "entre3-finanzas",
   storageBucket: "entre3-finanzas.firebasestorage.app",
   messagingSenderId: "352611680426",

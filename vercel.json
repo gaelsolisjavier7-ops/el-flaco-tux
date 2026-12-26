@@ -4,7 +4,15 @@
   "outputDirectory": ".",
   "routes": [
     {
-      "src": "/(.*)",
+      "src": "^/__/auth/(.*)$",
+      "dest": "https://entre3-finanzas.firebaseapp.com/__/auth/$1"
+    },
+    {
+      "src": "^/__/firebase/init\\.json$",
+      "dest": "https://entre3-finanzas.firebaseapp.com/__/firebase/init.json"
+    },
+    {
+      "src": "^/(?!__/auth/|__/firebase/).*",
       "headers": {
         "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
         "X-Content-Type-Options": "nosniff",

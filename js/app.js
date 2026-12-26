@@ -1953,6 +1953,7 @@ const responses = {
   'auth/popup-closed-by-user': 'Se cerró la ventana de Google. Puedes volver a intentarlo.',
   'auth/cancelled-popup-request': 'Vuelve a abrir el acceso con Google.',
   'auth/popup-blocked': 'Permite las ventanas emergentes para este sitio y vuelve a intentarlo.',
+  'auth/missing-initial-state': 'El navegador bloqueó el estado de sesión. Intenta recargar o abrir el enlace en Safari/Chrome.',
   'auth/unauthorized-domain': 'Comprueba que se haya autorizado este dominio en Firebase Authentication.',
   'auth/operation-not-allowed': 'Comprueba que el proveedor Google esté habilitado en Firebase Authentication.',
   'auth/network-request-failed': 'Comprueba tu conexión y vuelve a intentarlo.',
