@@ -183,13 +183,16 @@ function buildIco(pngs) {
       canvas.width = img.naturalWidth;
       canvas.height = img.naturalHeight;
       const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#0D0F12';
+      ctx.fillStyle = '#082419';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0);
       return { w: img.naturalWidth, h: img.naturalHeight, data: canvas.toDataURL('image/jpeg', 0.86) };
     })()`);
+    const jpgBuf = Buffer.from(jpeg.data.split(',')[1], 'base64');
     const jpgPath = path.join(IMAGES, 'og-el-flaco-tux.jpg');
-    fs.writeFileSync(jpgPath, Buffer.from(jpeg.data.split(',')[1], 'base64'));
+    const jpgV2Path = path.join(IMAGES, 'og-el-flaco-tux-v2.jpg');
+    fs.writeFileSync(jpgPath, jpgBuf);
+    fs.writeFileSync(jpgV2Path, jpgBuf);
     fs.rmSync(pngPath, { force: true });
 
     // 3. Favicons desde el logo
@@ -209,7 +212,7 @@ function buildIco(pngs) {
         ctx.drawImage(img, 0, 0, size, size);
         return canvas.toDataURL('image/png');
       };
-      return { s16: make(16), s32: make(32), s48: make(48), s180: make(180) };
+      return { s16: make(16), s32: make(32), s48: make(48), s180: make(180), s192: make(192), s512: make(512) };
     })()`);
 
     fs.mkdirSync(ICONS, { recursive: true });
@@ -219,6 +222,8 @@ function buildIco(pngs) {
     save(icons.s32, 'favicon-32.png');
     save(icons.s48, 'favicon-48.png');
     save(icons.s180, 'apple-touch-icon-180.png');
+    save(icons.s192, 'tux-192.png');
+    save(icons.s512, 'tux-512.png');
 
     fs.writeFileSync(path.join(ROOT, 'favicon.ico'), buildIco([
       { size: 16, buf: Buffer.from(icons.s16.split(',')[1], 'base64') },

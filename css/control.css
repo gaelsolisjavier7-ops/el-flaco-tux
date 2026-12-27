@@ -464,10 +464,13 @@ svg{width:20px;height:20px;display:block;flex:none}
   background:#fff;font-weight:700;font-size:13.5px;color:var(--ink);
 }
 .ticket-row-controls{
-  display:grid;grid-template-columns:1fr 86px 92px;gap:7px;align-items:end;
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:end;
+}
+.ticket-row-controls > :first-child{
+  grid-column:1 / -1;
 }
 .ticket-row-controls.no-qty{
-  grid-template-columns:1fr 104px;
+  grid-template-columns:1fr;
 }
 .ticket-mini-field{
   display:flex;flex-direction:column;gap:3px;min-width:0;
@@ -477,9 +480,9 @@ svg{width:20px;height:20px;display:block;flex:none}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .ticket-mini-field select,.ticket-mini-field input{
-  width:100%;min-height:40px;padding:0 8px;
+  width:100%;min-height:42px;padding:0 10px;
   border-radius:10px;border:1.5px solid var(--line-strong);
-  background:#fff;font-size:13.5px;font-weight:700;color:var(--ink);
+  background:#fff;font-size:14px;font-weight:700;color:var(--ink);
 }
 .ticket-mini-field select:focus,.ticket-mini-field input:focus,.ticket-desc-input:focus{
   outline:2px solid var(--green);border-color:var(--green);
