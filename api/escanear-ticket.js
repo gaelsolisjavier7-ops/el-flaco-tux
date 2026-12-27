@@ -7,7 +7,7 @@
  *   - insumos: Array<{ id: string, nombre: string, unidad: string }>
  */
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const ALLOWED_CATEGORIES = ['Verdura', 'Gas', 'Aceite', 'Hielo', 'Desechables', 'Otro'];
 const MAX_BASE64_LENGTH = 6_000_000; // ~4.5 MB de imagen JPEG
 
@@ -135,7 +135,7 @@ function extractResponseText(geminiData) {
   const parts = geminiData?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) return '';
   return parts
-    .filter(p => typeof p?.text === 'string')
+    .filter(p => typeof p?.text === 'string' && !p.thought)
     .map(p => p.text)
     .join('\n')
     .trim();
@@ -189,7 +189,6 @@ module.exports = async function handler(req, res) {
       }
     ],
     generationConfig: {
-      temperature: 0.1,
       responseMimeType: 'application/json',
       responseSchema: {
         type: 'OBJECT',
