@@ -8,6 +8,7 @@ const BAG_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_COVER_BYTES = 163840;
 const MAX_CONCURRENT_COVERS = 3;
 const DUPLICATE_COOLDOWN_MS = 20000;
+const EMPTY_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
 
 const icons = {
   bag: 'M4 7h16l1 14H3z M8 10V6a4 4 0 0 1 8 0v4',
@@ -390,6 +391,25 @@ async function idbGetCover(id, version) {
   });
 }
 
+async function idbGetLatestCover(id) {
+  const db = await openCoverDb();
+  if (!db) return null;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(COVER_STORE, 'readonly');
+      const req = tx.objectStore(COVER_STORE).get(id);
+      req.onsuccess = () => {
+        const rec = req.result;
+        if (rec && rec.blob instanceof Blob) resolve(rec);
+        else resolve(null);
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 async function idbPutCover(id, version, blob) {
   const db = await openCoverDb();
   if (!db) return;
@@ -501,14 +521,45 @@ document.querySelectorAll('[data-info]').forEach(btn => btn.addEventListener('cl
 // =========================================================================
 // RENDERIZADO DEL HERO, TABS, SKELETONS Y TARJETAS
 // =========================================================================
+function applyHeroCover(url) {
+  const cover = $('cover');
+  if (!cover || !url) return;
+  if (cover.getAttribute('src') !== url && cover.src !== url) {
+    cover.src = url;
+  }
+  cover.classList.add('is-ready');
+}
+
 function buildHero() {
   const hero = document.querySelector('.hero');
   if (!special) return;
   hero.hidden = catalogSynced && !special.visible;
   const cover = $('cover');
   cover.dataset.cover = special.id;
-  cover.src = img(special);
   cover.alt = special.name + ' con carne 100% de res casera';
+
+  if (catalogSynced) {
+    if (special.version) {
+      const key = special.id + '/' + special.version;
+      const cachedUrl = resolvedFotoUrls.get(key);
+      if (cachedUrl) {
+        applyHeroCover(cachedUrl);
+      } else {
+        const expectedVersion = special.version;
+        fotoActual(special).then(url => {
+          const safe = safeUrl(url);
+          if (special.version === expectedVersion && safe) applyHeroCover(safe);
+        }).catch(() => {
+          applyHeroCover(img(special));
+        });
+      }
+    } else {
+      applyHeroCover(img(special));
+    }
+  } else if (!loadingCatalog) {
+    applyHeroCover(img(special));
+  }
+
   $('cost').textContent = money(special.price);
   $('caption').textContent = special.description;
   const featuredBtn = $('featured');
@@ -540,10 +591,13 @@ function buildSkeletonCards(count = 6) {
 }
 
 function buildProductCard(p) {
+  const resolvedUrl = p.version ? resolvedFotoUrls.get(p.id + '/' + p.version) : '';
+  const initialSrc = p.version ? (resolvedUrl || EMPTY_IMG) : img(p);
   const mediaChildren = [
     el('img', {
       dataset: { cover: p.id },
-      src: img(p),
+      className: p.version && !resolvedUrl ? 'is-loading' : '',
+      src: initialSrc,
       alt: '',
       width: '660',
       height: '400',
@@ -1540,6 +1594,7 @@ async function compress(file) {
 let registros = new Map();
 let revision = 0;
 const fotos = new Map();
+const resolvedFotoUrls = new Map();
 
 function fotoActual(p) {
   if (!p.version) return Promise.resolve(img(p));
@@ -1547,10 +1602,16 @@ function fotoActual(p) {
   if (!fotos.has(key)) {
     const task = (async () => {
       const cachedBlob = await idbGetCover(p.id, p.version);
-      if (cachedBlob) return registerBlobUrl(cachedBlob);
+      if (cachedBlob) {
+        const url = registerBlobUrl(cachedBlob);
+        resolvedFotoUrls.set(key, url);
+        return url;
+      }
       const { blob } = await enqueueCoverTask(() => authClient.foto(p.id, p.version));
       await idbPutCover(p.id, p.version, blob);
-      return registerBlobUrl(blob);
+      const url = registerBlobUrl(blob);
+      resolvedFotoUrls.set(key, url);
+      return url;
     })().catch(err => {
       fotos.delete(key);
       throw err;
@@ -1570,9 +1631,18 @@ const lazy = new IntersectionObserver(entries => {
     const version = p.version;
     fotoActual(p).then(url => {
       const safe = safeUrl(url);
-      if (node.isConnected && p.version === version && safe) node.src = safe;
+      if (node.isConnected && p.version === version && safe) {
+        node.src = safe;
+        node.classList.remove('is-loading');
+        if (node.id === 'cover') node.classList.add('is-ready');
+      }
     }).catch(() => {
-      if (node.isConnected) node.alt = 'Imagen de referencia';
+      if (node.isConnected) {
+        node.src = img(p);
+        node.classList.remove('is-loading');
+        if (node.id === 'cover') node.classList.add('is-ready');
+        node.alt = 'Imagen de referencia';
+      }
     });
   }
 }, { rootMargin: '120px' });
@@ -1933,7 +2003,9 @@ function edit(p) {
       revision++;
       if (cambio && saved.fotoVersion) {
         await idbPutCover(p.id, saved.fotoVersion, cambio.blob);
-        fotos.set(p.id + '/' + saved.fotoVersion, Promise.resolve(cambio.previewUrl));
+        const key = p.id + '/' + saved.fotoVersion;
+        fotos.set(key, Promise.resolve(cambio.previewUrl));
+        resolvedFotoUrls.set(key, cambio.previewUrl);
       } else if (cambio === null) {
         await idbDeleteCover(p.id);
       }
@@ -2059,6 +2131,18 @@ updateHoursUI();
 setInterval(updateHoursUI, 60000);
 refreshBag();
 render();
+if (special) {
+  idbGetLatestCover(special.id).then(rec => {
+    if (!rec || catalogSynced) return;
+    const url = registerBlobUrl(rec.blob);
+    if (rec.version) {
+      const key = special.id + '/' + rec.version;
+      fotos.set(key, Promise.resolve(url));
+      resolvedFotoUrls.set(key, url);
+    }
+    applyHeroCover(url);
+  }).catch(() => {});
+}
 publico();
 
 if (new URLSearchParams(location.search).get('view') === 'menu') {

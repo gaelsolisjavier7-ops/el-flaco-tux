@@ -7,7 +7,7 @@
  * Nunca intercepta llamadas a Firebase, Google Auth ni WhatsApp.
  */
 
-const CACHE_VERSION = 'v16';
+const CACHE_VERSION = 'v17';
 const CACHE_NAME = `flaco-tux-${CACHE_VERSION}`;
 
 const PRECACHE_URLS = [
@@ -59,6 +59,7 @@ self.addEventListener('activate', (event) => {
     await Promise.all(
       keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
     );
+    await self.clients.claim();
   })());
 });
 
