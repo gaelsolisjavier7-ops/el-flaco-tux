@@ -29,6 +29,7 @@ import {
   onSnapshot,
   runTransaction,
   writeBatch,
+  increment,
   setDoc,
   addDoc,
   deleteDoc,
@@ -381,6 +382,83 @@ export async function registrarCompraInsumo({ insumoId, insumoNombre, unidad, ca
   });
 
   return movRef.id;
+}
+
+export async function registrarTicketBatch({ tienda = '', metodoPago = 'Efectivo', items = [] }) {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error('No hay artículos seleccionados para guardar.');
+  }
+
+  const batch = writeBatch(db);
+  const email = auth.currentUser?.email || '';
+  const tiendaLimpia = String(tienda || '').trim().slice(0, 80);
+  const tiendaSuffix = tiendaLimpia ? ` · ${tiendaLimpia}` : '';
+
+  const stockPorInsumo = new Map();
+  let movimientosCreados = 0;
+
+  for (const item of items) {
+    const monto = Number((Number(item.monto) || 0).toFixed(2));
+    if (monto <= 0) continue;
+
+    if (item.esInsumo && item.insumoId) {
+      const cant = Number((Number(item.cantidad) || 0).toFixed(2));
+      if (cant <= 0) continue;
+
+      const unidad = item.unidad || 'pza';
+      const insumoNombre = item.insumoNombre || item.descripcion || item.insumoId;
+      stockPorInsumo.set(
+        item.insumoId,
+        Number(((stockPorInsumo.get(item.insumoId) || 0) + cant).toFixed(2))
+      );
+
+      batch.set(doc(colMovimientos), {
+        fecha: serverTimestamp(),
+        tipo: 'compra_insumo',
+        categoria: 'Compra de insumo',
+        descripcion: `${insumoNombre} (+${cant} ${unidad})${tiendaSuffix}`,
+        monto,
+        metodo_pago: metodoPago,
+        insumo_id: item.insumoId,
+        cantidad: cant,
+        unidad,
+        origen_ticket: tiendaLimpia || 'Ticket IA',
+        registrado_por: email
+      });
+      movimientosCreados++;
+    } else {
+      const categoria = item.categoriaGasto || 'Otro';
+      const desc = String(item.descripcion || '').trim().slice(0, 100);
+      batch.set(doc(colMovimientos), {
+        fecha: serverTimestamp(),
+        tipo: 'gasto',
+        categoria,
+        descripcion: desc ? `${categoria}: ${desc}${tiendaSuffix}` : `${categoria}${tiendaSuffix}`,
+        monto,
+        metodo_pago: metodoPago,
+        origen_ticket: tiendaLimpia || 'Ticket IA',
+        registrado_por: email
+      });
+      movimientosCreados++;
+    }
+  }
+
+  for (const [insumoId, totalCant] of stockPorInsumo.entries()) {
+    batch.update(doc(colInsumos, insumoId), {
+      stock_actual: increment(totalCant),
+      actualizado: serverTimestamp()
+    });
+  }
+
+  if (movimientosCreados === 0) {
+    throw new Error('Revisa que los ítems marcados tengan monto y cantidad mayores a 0.');
+  }
+
+  await batch.commit();
+  return {
+    movimientosCreados,
+    insumosActualizados: stockPorInsumo.size
+  };
 }
 
 export async function anularMovimiento(mov) {

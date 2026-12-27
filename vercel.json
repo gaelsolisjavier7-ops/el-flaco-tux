@@ -12,7 +12,15 @@
       "dest": "https://entre3-finanzas.firebaseapp.com/__/firebase/init.json"
     },
     {
-      "src": "^/(?!__/auth/|__/firebase/).*",
+      "src": "^/api/(.*)$",
+      "headers": {
+        "Cache-Control": "no-store, max-age=0",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/(?!__/auth/|__/firebase/|api/).*",
       "headers": {
         "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
         "X-Content-Type-Options": "nosniff",
@@ -58,7 +66,7 @@
       "handle": "filesystem"
     },
     {
-      "src": "/(.*)",
+      "src": "^/(?!api(?:/|$)).*",
       "status": 404,
       "dest": "/404.html"
     }

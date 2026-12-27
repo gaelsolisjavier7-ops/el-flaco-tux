@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon-180.png">
 <link rel="preload" href="assets/fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/dm400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/control.css?v=3">
+<link rel="stylesheet" href="css/control.css?v=4">
 </head>
 <body>
 
@@ -112,6 +112,26 @@
         <button type="button" id="btn-pay-salary" class="btn btn-lime btn-lg full">
           Pagar turno empleado ($300)
         </button>
+      </div>
+
+      <!-- Escaneo de tickets con IA -->
+      <div class="card ticket-scan-card">
+        <div class="card-head">
+          <div>
+            <span class="kicker">REGISTRO AUTOMÁTICO CON IA</span>
+            <h2>Escanear ticket</h2>
+          </div>
+          <span class="scan-ai-badge">IA</span>
+        </div>
+        <p class="muted">Toma foto al ticket de compra para sumar insumos al inventario y registrar tus gastos en un solo paso.</p>
+        <input type="file" id="ticket-file-input" class="sr-only" accept="image/*" capture="environment">
+        <button type="button" id="btn-scan-ticket" class="btn btn-lime btn-lg full">
+          📷 Escanear Ticket
+        </button>
+        <div id="ticket-scan-status" class="scan-status" role="status" aria-live="polite" hidden>
+          <span class="scan-spinner" aria-hidden="true"></span>
+          <span id="ticket-scan-status-text">Leyendo ticket…</span>
+        </div>
       </div>
 
       <!-- Botones rápidos de gastos frecuentes -->
@@ -334,6 +354,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="js/control.js?v=3"></script>
+<script type="module" src="js/control.js?v=4"></script>
 </body>
 </html>

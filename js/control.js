@@ -32,6 +32,7 @@ import {
   anularVenta,
   registrarMovimiento,
   registrarCompraInsumo,
+  registrarTicketBatch,
   anularMovimiento,
   guardarInsumo,
   guardarReceta
@@ -966,6 +967,446 @@ $('form-compra').addEventListener('submit', async e => {
     btn.disabled = false;
     btn.textContent = 'Sumar stock y registrar gasto';
   }
+});
+
+// =========================================================================
+// 2B. ESCANEO DE TICKETS CON IA (COMPRESIÓN + CONFIRMACIÓN BATCH)
+// =========================================================================
+const TICKET_EXPENSE_CATEGORIES = ['Verdura', 'Gas', 'Aceite', 'Hielo', 'Desechables', 'Otro'];
+
+async function compressImageToBase64(file, maxWidth = 1200, quality = 0.75) {
+  let source = null;
+  let objectUrl = null;
+  let srcW = 0;
+  let srcH = 0;
+
+  try {
+    if (typeof createImageBitmap === 'function') {
+      source = await createImageBitmap(file);
+      srcW = source.width;
+      srcH = source.height;
+    } else {
+      objectUrl = URL.createObjectURL(file);
+      source = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('No se pudo leer la imagen seleccionada.'));
+        img.src = objectUrl;
+      });
+      srcW = source.naturalWidth || source.width;
+      srcH = source.naturalHeight || source.height;
+    }
+
+    if (!srcW || !srcH) {
+      throw new Error('La imagen no tiene dimensiones válidas.');
+    }
+
+    const scale = srcW > maxWidth ? (maxWidth / srcW) : 1;
+    const targetW = Math.max(1, Math.round(srcW * scale));
+    const targetH = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('El navegador no soporta canvas para comprimir la foto.');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    const commaIdx = dataUrl.indexOf(',');
+    const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+    if (!base64) throw new Error('No se pudo codificar la foto del ticket.');
+    return base64;
+  } finally {
+    if (source && typeof source.close === 'function') {
+      try { source.close(); } catch {}
+    }
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+}
+
+function setTicketScanLoading(isLoading, message = 'Leyendo ticket…') {
+  const btn = $('btn-scan-ticket');
+  const statusBox = $('ticket-scan-status');
+  const statusText = $('ticket-scan-status-text');
+  if (btn) {
+    btn.disabled = isLoading;
+    btn.textContent = isLoading ? 'Leyendo ticket…' : '📷 Escanear Ticket';
+  }
+  if (statusText) statusText.textContent = message;
+  if (statusBox) statusBox.hidden = !isLoading;
+}
+
+function openTicketConfirmModal(ticketData) {
+  const insumoMap = getInsumoMap();
+  const sortedInsumos = [...state.insumos].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+
+  let tienda = String(ticketData?.tienda || '').trim();
+  const totalDetectado = Number(ticketData?.total_ticket) || 0;
+  let metodoPago = 'Efectivo';
+
+  const rawItems = Array.isArray(ticketData?.items) ? ticketData.items : [];
+  const rows = rawItems.map(it => {
+    const validInsumo = Boolean(it.es_insumo && it.insumo_id && insumoMap.has(it.insumo_id));
+    const cat = TICKET_EXPENSE_CATEGORIES.includes(it.categoria_gasto) ? it.categoria_gasto : 'Otro';
+    return {
+      checked: true,
+      descripcion: String(it.descripcion_ticket || '').trim(),
+      esInsumo: validInsumo,
+      insumoId: validInsumo ? it.insumo_id : '',
+      categoriaGasto: cat,
+      cantidad: validInsumo ? (Number(it.cantidad_stock) || 1) : 0,
+      monto: Number(it.monto) || 0
+    };
+  });
+
+  if (rows.length === 0) {
+    rows.push({
+      checked: true,
+      descripcion: '',
+      esInsumo: false,
+      insumoId: '',
+      categoriaGasto: 'Otro',
+      cantidad: 0,
+      monto: totalDetectado || 0
+    });
+  }
+
+  const tiendaInput = el('input', {
+    type: 'text',
+    maxlength: '80',
+    placeholder: 'Tienda / proveedor (opcional)',
+    value: tienda,
+    onInput: () => { tienda = tiendaInput.value; }
+  });
+
+  const listWrap = el('div', { className: 'ticket-items-list' });
+  const totalLabelEl = el('span', { text: 'Total marcado' });
+  const totalValueEl = el('strong', { text: '$0' });
+  const payWrap = el('div', { className: 'pay-toggle' });
+  const confirmBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-lime btn-lg full',
+    text: 'Confirmar y Guardar Todo'
+  });
+
+  function updateSummary() {
+    const selected = rows.filter(r => r.checked);
+    const sum = selected.reduce((acc, r) => acc + (Number(r.monto) || 0), 0);
+    const insCount = selected.filter(r => r.esInsumo && r.insumoId).length;
+    totalLabelEl.textContent = `${selected.length} ${selected.length === 1 ? 'ítem' : 'ítems'} marcados` +
+      (insCount > 0 ? ` · ${insCount} al stock` : '');
+    totalValueEl.textContent = money(sum);
+    confirmBtn.disabled = selected.length === 0;
+  }
+
+  function renderPayToggle() {
+    payWrap.replaceChildren(
+      ...['Efectivo', 'Transferencia'].map(m =>
+        el('button', {
+          type: 'button',
+          className: 'seg-btn' + (metodoPago === m ? ' active' : ''),
+          text: m,
+          onClick: () => {
+            metodoPago = m;
+            renderPayToggle();
+          }
+        })
+      )
+    );
+  }
+
+  function buildDestSelect(row, onDestChange) {
+    const currentVal = (row.esInsumo && row.insumoId)
+      ? `ins:${row.insumoId}`
+      : `cat:${row.categoriaGasto || 'Otro'}`;
+
+    const optInsumos = el('optgroup', { label: 'Sumar a Inventario (Insumo)' },
+      sortedInsumos.map(ins =>
+        el('option', {
+          value: `ins:${ins.id}`,
+          text: `${ins.nombre} (${ins.unidad})`,
+          selected: currentVal === `ins:${ins.id}`
+        })
+      )
+    );
+
+    const optGastos = el('optgroup', { label: 'Gasto General' },
+      TICKET_EXPENSE_CATEGORIES.map(cat =>
+        el('option', {
+          value: `cat:${cat}`,
+          text: `Gasto: ${cat}`,
+          selected: currentVal === `cat:${cat}`
+        })
+      )
+    );
+
+    const sel = el('select', {
+      'aria-label': 'Destino del artículo',
+      onChange: () => {
+        const val = sel.value;
+        if (val.startsWith('ins:')) {
+          row.esInsumo = true;
+          row.insumoId = val.slice(4);
+          if (!row.cantidad || row.cantidad <= 0) row.cantidad = 1;
+        } else {
+          row.esInsumo = false;
+          row.insumoId = '';
+          row.categoriaGasto = val.slice(4) || 'Otro';
+        }
+        onDestChange();
+      }
+    }, sortedInsumos.length ? [optInsumos, optGastos] : [optGastos]);
+
+    sel.value = currentVal;
+    return sel;
+  }
+
+  function renderRows() {
+    listWrap.replaceChildren(
+      ...rows.map(row => {
+        const rowCard = el('div', {
+          className: 'ticket-row' +
+            (row.esInsumo ? ' is-insumo' : '') +
+            (!row.checked ? ' unchecked' : '')
+        });
+
+        const chk = el('input', {
+          type: 'checkbox',
+          className: 'ticket-check',
+          checked: row.checked,
+          'aria-label': 'Incluir este artículo',
+          onChange: () => {
+            row.checked = chk.checked;
+            rowCard.classList.toggle('unchecked', !row.checked);
+            updateSummary();
+          }
+        });
+
+        const descInput = el('input', {
+          type: 'text',
+          className: 'ticket-desc-input',
+          placeholder: 'Descripción del ticket',
+          maxlength: '120',
+          value: row.descripcion,
+          onInput: () => { row.descripcion = descInput.value; }
+        });
+
+        const controlsWrap = el('div', {
+          className: 'ticket-row-controls' + (row.esInsumo ? '' : ' no-qty')
+        });
+
+        const insObj = row.esInsumo ? insumoMap.get(row.insumoId) : null;
+        const qtyLabel = el('span', { text: insObj ? `Cant. (${insObj.unidad})` : 'Cantidad' });
+        const qtyInput = el('input', {
+          type: 'number',
+          min: '0.01',
+          step: 'any',
+          inputmode: 'decimal',
+          value: row.esInsumo ? String(row.cantidad || '') : '',
+          placeholder: '0',
+          onInput: () => { row.cantidad = Number(qtyInput.value) || 0; }
+        });
+        const qtyField = el('label', { className: 'ticket-mini-field', hidden: !row.esInsumo }, qtyLabel, qtyInput);
+
+        const montoInput = el('input', {
+          type: 'number',
+          min: '0.01',
+          step: 'any',
+          inputmode: 'decimal',
+          value: row.monto > 0 ? String(row.monto) : '',
+          placeholder: '0',
+          onInput: () => {
+            row.monto = Number(montoInput.value) || 0;
+            updateSummary();
+          }
+        });
+        const montoField = el('label', { className: 'ticket-mini-field' },
+          el('span', { text: 'Monto ($)' }),
+          montoInput
+        );
+
+        const destSelect = buildDestSelect(row, () => {
+          const nuevoIns = row.esInsumo ? insumoMap.get(row.insumoId) : null;
+          rowCard.classList.toggle('is-insumo', row.esInsumo);
+          controlsWrap.classList.toggle('no-qty', !row.esInsumo);
+          qtyField.hidden = !row.esInsumo;
+          qtyLabel.textContent = nuevoIns ? `Cant. (${nuevoIns.unidad})` : 'Cantidad';
+          if (row.esInsumo && (!qtyInput.value || Number(qtyInput.value) <= 0)) {
+            qtyInput.value = String(row.cantidad || 1);
+          }
+          updateSummary();
+        });
+        const destField = el('label', { className: 'ticket-mini-field' },
+          el('span', { text: 'Destino' }),
+          destSelect
+        );
+
+        controlsWrap.append(destField, qtyField, montoField);
+        rowCard.append(
+          el('div', { className: 'ticket-row-head' }, chk, descInput),
+          controlsWrap
+        );
+        return rowCard;
+      })
+    );
+    updateSummary();
+  }
+
+  confirmBtn.addEventListener('click', async () => {
+    const selected = rows.filter(r => r.checked);
+    if (!selected.length) return toast('Marca al menos un artículo para guardar.');
+
+    const payloadItems = [];
+    for (const r of selected) {
+      const monto = Number(r.monto);
+      if (!monto || monto <= 0) {
+        return toast(`Revisa el monto de "${r.descripcion || 'un artículo'}".`);
+      }
+      if (r.esInsumo && r.insumoId) {
+        const cant = Number(r.cantidad);
+        if (!cant || cant <= 0) {
+          return toast(`Ingresa la cantidad de stock para "${r.descripcion || 'un insumo'}".`);
+        }
+        const ins = insumoMap.get(r.insumoId);
+        if (!ins) {
+          return toast('Uno de los insumos seleccionados ya no existe.');
+        }
+        payloadItems.push({
+          esInsumo: true,
+          insumoId: ins.id,
+          insumoNombre: ins.nombre,
+          unidad: ins.unidad,
+          cantidad: cant,
+          monto,
+          descripcion: r.descripcion
+        });
+      } else {
+        payloadItems.push({
+          esInsumo: false,
+          categoriaGasto: r.categoriaGasto || 'Otro',
+          descripcion: r.descripcion,
+          monto
+        });
+      }
+    }
+
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Guardando en Firestore…';
+    try {
+      const res = await registrarTicketBatch({
+        tienda,
+        metodoPago,
+        items: payloadItems
+      });
+      closeModal();
+      const stockTxt = res.insumosActualizados > 0
+        ? ` · ${res.insumosActualizados} ${res.insumosActualizados === 1 ? 'insumo sumado' : 'insumos sumados'}`
+        : '';
+      toast(`Ticket guardado: ${res.movimientosCreados} movs${stockTxt}`);
+    } catch (err) {
+      console.error('[TicketBatch] Error:', err);
+      toast(err?.message || 'Error al guardar el ticket.');
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = 'Confirmar y Guardar Todo';
+    }
+  });
+
+  renderPayToggle();
+  renderRows();
+
+  const metaChildren = [tiendaInput];
+  if (totalDetectado > 0) {
+    metaChildren.push(el('span', { className: 'ticket-detected-pill', text: `Ticket: ${money(totalDetectado)}` }));
+  }
+
+  openModal('Confirmación de Ticket', [
+    rawItems.length === 0
+      ? el('p', { className: 'muted', text: 'No se detectaron líneas claras en el ticket. Puedes capturarlas manualmente abajo:' })
+      : el('p', { className: 'muted', text: 'Desmarca artículos personales y ajusta insumos, cantidades o montos antes de guardar.' }),
+    el('div', { className: 'ticket-meta-bar' }, metaChildren),
+    listWrap,
+    el('button', {
+      type: 'button',
+      className: 'btn btn-soft btn-sm full',
+      text: '+ Agregar línea manual',
+      onClick: () => {
+        rows.push({
+          checked: true,
+          descripcion: '',
+          esInsumo: false,
+          insumoId: '',
+          categoriaGasto: 'Otro',
+          cantidad: 0,
+          monto: 0
+        });
+        renderRows();
+      }
+    }),
+    el('div', { className: 'ticket-total-box' }, totalLabelEl, totalValueEl),
+    el('div', { className: 'stack' },
+      el('span', { className: 'kicker', text: 'MÉTODO DE PAGO' }),
+      payWrap
+    ),
+    confirmBtn
+  ]);
+}
+
+async function handleTicketFileChange(file) {
+  if (!file) return;
+  setTicketScanLoading(true, 'Comprimiendo foto y leyendo ticket…');
+
+  openModal('Escaneando ticket', [
+    el('div', { className: 'ticket-loading-box' },
+      el('span', { className: 'scan-spinner', 'aria-hidden': 'true' }),
+      el('strong', { text: 'Leyendo ticket…' }),
+      el('p', { className: 'muted', text: 'Identificando artículos, cantidades y coincidencias con tu inventario.' })
+    )
+  ]);
+
+  try {
+    const imageBase64 = await compressImageToBase64(file, 1200, 0.75);
+    const insumosPayload = state.insumos.map(i => ({
+      id: i.id,
+      nombre: i.nombre,
+      unidad: i.unidad
+    }));
+
+    const res = await fetch('/api/escanear-ticket', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64, insumos: insumosPayload })
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) {
+      throw new Error(data?.error || `Error del servidor (${res.status}).`);
+    }
+
+    openTicketConfirmModal(data);
+  } catch (err) {
+    console.error('[TicketScan] Error:', err);
+    closeModal();
+    toast(err?.message || 'No se pudo leer el ticket. Intenta con una foto más nítida.');
+  } finally {
+    setTicketScanLoading(false);
+    const input = $('ticket-file-input');
+    if (input) input.value = '';
+  }
+}
+
+$('btn-scan-ticket')?.addEventListener('click', () => {
+  $('ticket-file-input')?.click();
+});
+
+$('ticket-file-input')?.addEventListener('change', e => {
+  const file = e.target.files?.[0];
+  if (file) handleTicketFileChange(file);
 });
 
 // =========================================================================
