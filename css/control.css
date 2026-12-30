@@ -450,7 +450,50 @@ svg{width:20px;height:20px;display:block;flex:none}
   transition:opacity .15s,border-color .15s,background .15s;
 }
 .ticket-row.is-insumo{border-color:#b8de82;background:#f8fded}
+.ticket-row.has-warn{border-color:var(--amber);background:var(--amber-bg)}
 .ticket-row.unchecked{opacity:.48;background:var(--subtle);border-color:var(--line)}
+
+.ticket-warn-box{
+  display:flex;flex-direction:column;gap:7px;
+  padding:9px 10px;border-radius:12px;
+  background:#fff;border:1px solid var(--amber-border);
+  font-size:12.5px;color:#92400e;line-height:1.35;
+}
+.ticket-warn-actions{display:flex;flex-wrap:wrap;gap:6px}
+.ticket-fix-btn{
+  min-height:32px;padding:0 11px;border-radius:var(--radius-pill);
+  background:var(--ink);color:var(--lime);
+  font-size:12px;font-weight:700;
+  display:inline-flex;align-items:center;justify-content:center;
+}
+.ticket-fix-btn.soft{
+  background:var(--subtle);color:var(--ink);border:1px solid var(--line-strong);
+}
+.ticket-meta-tag{
+  font-size:11.5px;font-weight:700;color:var(--muted);
+}
+
+.health-banner{
+  background:var(--amber-bg);border:1.5px solid var(--amber-border);
+  border-radius:var(--radius-lg);padding:14px 16px;
+  display:flex;flex-direction:column;gap:10px;margin-bottom:10px;
+}
+.health-banner strong{font-size:15px;color:#92400e;display:block}
+.health-banner p{font-size:13px;color:#78350f;margin-top:2px}
+
+.dup-group-card{
+  background:var(--paper);border:1.5px solid var(--line);
+  border-radius:16px;padding:12px;
+  display:flex;flex-direction:column;gap:10px;
+}
+.dup-option{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:9px 10px;border-radius:12px;background:#fff;border:1px solid var(--line);
+  font-size:13.5px;
+}
+.dup-option label{display:flex;align-items:center;gap:8px;flex:1;min-width:0;cursor:pointer}
+.dup-option small{display:block;font-size:11.5px;color:var(--muted)}
+.dup-sum-check{display:flex;align-items:center;gap:8px;cursor:pointer}
 
 .ticket-row-head{
   display:flex;align-items:center;gap:10px;

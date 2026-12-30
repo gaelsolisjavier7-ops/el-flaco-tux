@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon-180.png">
 <link rel="preload" href="assets/fonts/anton.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/dm400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/control.css?v=5">
+<link rel="stylesheet" href="css/control.css?v=6">
 </head>
 <body>
 
@@ -200,6 +200,14 @@
           <button type="button" id="btn-load-insumos" class="btn btn-lime">Cargar inventario inicial</button>
         </div>
 
+        <div id="inv-health-banner" class="health-banner" hidden>
+          <div>
+            <strong id="inv-health-title">Revisión de inventario</strong>
+            <p id="inv-health-desc"></p>
+          </div>
+          <button type="button" id="btn-fix-inv-health" class="btn btn-dark btn-sm">Revisar y corregir</button>
+        </div>
+
         <div class="traffic-kpi-grid" id="traffic-summary"></div>
 
         <div class="toolbar">
@@ -354,6 +362,6 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
-<script type="module" src="js/control.js?v=4"></script>
+<script type="module" src="js/control.js?v=5"></script>
 </body>
 </html>

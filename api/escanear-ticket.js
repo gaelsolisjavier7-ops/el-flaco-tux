@@ -9,7 +9,17 @@
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const ALLOWED_CATEGORIES = ['Verdura', 'Gas', 'Aceite', 'Hielo', 'Desechables', 'Otro'];
+const ALLOWED_TICKET_UNITS = ['kg', 'g', 'L', 'ml', 'pza', 'paq', 'otro'];
 const MAX_BASE64_LENGTH = 6_000_000; // ~4.5 MB de imagen JPEG
+
+const STOPWORDS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'para', 'en', 'a', 'con']);
+const CANONICAL_IDS = new Set([
+  'carne-res', 'salchicha-hotdog', 'boneless', 'tocino',
+  'pan-hamburguesa', 'pan-hotdog', 'papas-francesa', 'dedos-queso', 'aros-cebolla', 'pina',
+  'queso-amarillo', 'queso-asadero', 'salsa-bbq', 'salsa-buffalo', 'aderezo-ranch',
+  'salsa-mango-habanero', 'salsa-parmesano', 'tajin',
+  'caja-hamburguesa', 'charola-hotdog', 'caja-boneless', 'vaso-salsa', 'bolsas'
+]);
 
 function sendJson(res, status, payload) {
   res.statusCode = status;
@@ -39,26 +49,49 @@ function sanitizeBase64(raw) {
   return stripped;
 }
 
+function normalizeNameKey(text) {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w && !STOPWORDS.has(w))
+    .map(w => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w))
+    .join(' ');
+}
+
 function sanitizeInsumos(raw) {
   if (!Array.isArray(raw)) return [];
-  const seen = new Set();
-  const list = [];
+  const byId = new Map();
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const id = String(item.id || '').trim().slice(0, 80);
     const nombre = String(item.nombre || '').trim().slice(0, 100);
     const unidad = String(item.unidad || 'pza').trim().slice(0, 20);
-    if (!id || !nombre || seen.has(id)) continue;
-    seen.add(id);
-    list.push({ id, nombre, unidad });
-    if (list.length >= 200) break;
+    if (!id || !nombre || byId.has(id)) continue;
+    byId.set(id, { id, nombre, unidad });
+    if (byId.size >= 200) break;
   }
-  return list;
+
+  // Evitar enviar insumos duplicados con nombres equivalentes (ej. "Pan Hamburguesa" vs "Pan de hamburguesa")
+  // prefiriendo el ID canónico para que Gemini no reparta líneas del mismo producto en 2 IDs.
+  const byNameKey = new Map();
+  for (const ins of byId.values()) {
+    const key = normalizeNameKey(ins.nombre) || ins.id;
+    const prev = byNameKey.get(key);
+    if (!prev) {
+      byNameKey.set(key, ins);
+    } else if (CANONICAL_IDS.has(ins.id) && !CANONICAL_IDS.has(prev.id)) {
+      byNameKey.set(key, ins);
+    }
+  }
+  return [...byNameKey.values()];
 }
 
 function buildPrompt(insumos) {
   const catalogoTexto = insumos.length
-    ? insumos.map(i => `- id: "${i.id}" | nombre: "${i.nombre}" | unidad: "${i.unidad}"`).join('\n')
+    ? insumos.map(i => `- id: "${i.id}" | nombre: "${i.nombre}" | unidad_inventario: "${i.unidad}"`).join('\n')
     : '(Sin insumos registrados; marca todos los artículos con es_insumo: false e insumo_id: null)';
 
   return [
@@ -70,18 +103,29 @@ function buildPrompt(insumos) {
     '',
     'REGLAS ESTRICTAS PARA CADA ARTÍCULO EN "items":',
     '1. "descripcion_ticket": texto legible del artículo tal como aparece en el ticket.',
-    '2. "monto": precio total pagado por esa línea en pesos mexicanos (número positivo; si la línea tiene cantidad × precio unitario, usa el importe total de la línea).',
-    '3. "es_insumo": true SOLO si el artículo corresponde claramente a uno de los insumos del catálogo anterior; false si es un gasto general (verduras, aceite, gas, hielo, desechables no listados, limpieza o compras personales).',
-    '4. "insumo_id": si "es_insumo" es true, devuelve EXACTAMENTE el "id" del catálogo que mejor coincida. Si "es_insumo" es false, devuelve null.',
-    '5. "cantidad_stock": si "es_insumo" es true, devuelve la cantidad numérica total convertida a la UNIDAD exacta de ese insumo:',
-    '   - Si el insumo está en "g" y el ticket dice kg (ej. 2 kg o 0.500 kg), multiplica por 1000 (ej. 2000 o 500).',
-    '   - Si el insumo está en "ml" y el ticket dice L o lt (ej. 1.5 L), multiplica por 1000 (ej. 1500).',
-    '   - Si el insumo está en "pza", devuelve el total de piezas (ej. 2 paquetes de 8 piezas = 16; si no se distingue cuántas piezas trae el paquete, usa la cantidad de unidades compradas).',
+    '2. "monto": precio total pagado por esa línea en pesos mexicanos (número positivo; si hay cantidad × precio unitario, usa el importe total de la línea).',
+    '3. "cantidad_ticket" y "unidad_ticket": extrae la cantidad y la unidad EXACTA tal como aparecen en el ticket:',
+    '   - Si el ticket muestra peso en kilos (ej. "1.430 KG", "0.940 KG", "1.050 KG"), usa cantidad_ticket=1.43 / 0.94 / 1.05 y unidad_ticket="kg".',
+    '   - Si el ticket muestra gramos (ej. "500 G", "785 GR"), usa unidad_ticket="g".',
+    '   - Si muestra litros o mililitros, usa "L" o "ml".',
+    '   - Si son paquetes/bolsas/cajas de un producto empacado (ej. "2 PAN HAMB BIMBO", "2 PAQ SALCHICHA"), usa unidad_ticket="paq" y cantidad_ticket=2.',
+    '   - Si son piezas individuales sueltas, usa unidad_ticket="pza".',
+    '4. "es_insumo": true SOLO si el artículo corresponde claramente a uno de los insumos del catálogo anterior; false si es un gasto general (verduras frescas que no estén en el catálogo, aceite, gas, hielo, desechables no listados, limpieza o compras personales).',
+    '5. "insumo_id": si "es_insumo" es true, devuelve EXACTAMENTE el "id" del catálogo que mejor coincida. Si "es_insumo" es false, devuelve null.',
+    '6. "cantidad_stock": cantidad numérica convertida a la "unidad_inventario" EXACTA de ese insumo:',
+    '   - Si unidad_inventario es "g": convierte kg → g multiplicando por 1000 (ej. 1.43 kg → 1430, 0.940 kg → 940, 2 kg → 2000).',
+    '   - Si unidad_inventario es "ml": convierte L → ml multiplicando por 1000 (ej. 1.5 L → 1500).',
+    '   - Si unidad_inventario es "pza":',
+    '     * DEBE ser un número ENTERO de piezas reales.',
+    '     * Si el ticket indica piezas por paquete (ej. "2 PAQ PAN 8 PZ" o "16 PZ"), multiplica y devuelve el total de piezas (ej. 16).',
+    '     * Si el ticket muestra paquetes (ej. "2 PAN HAMBURGUESA" a ~$60-$70 c/u) pero NO indica cuántas piezas trae el paquete, pon unidad_ticket="paq", requiere_revision=true y explica en nota_revision que se confirme el total de piezas por paquete.',
+    '     * PROHIBIDO devolver kilos decimales (como 1.43 o 1.05) ni gramos (como 940 o 785) como si fueran "pza". Si el ticket viene por peso (kg o g) y el insumo del catálogo está en "pza", marca requiere_revision=true y explica en nota_revision el peso exacto del ticket (ej. "En ticket viene por peso: 1.05 kg, pero el insumo está en pza").',
     '   - Si "es_insumo" es false, devuelve 0.',
-    '6. "categoria_gasto": sugiere la categoría más adecuada entre: "Verdura", "Gas", "Aceite", "Hielo", "Desechables", "Otro".',
-    '   - Tomate, cebolla, lechuga, chile, jalapeño, cilantro, limón, aguacate, papa fresca -> "Verdura".',
+    '7. "requiere_revision" y "nota_revision": marca requiere_revision=true si hay desajuste entre unidad del ticket (kg/g) y unidad del inventario (pza), o si hay ambigüedad entre paquetes y piezas. Si todo es claro, requiere_revision=false y nota_revision=null.',
+    '8. "categoria_gasto": sugiere entre "Verdura", "Gas", "Aceite", "Hielo", "Desechables", "Otro":',
+    '   - Tomate, jitomate, cebolla, lechuga, chile, jalapeño, cilantro, limón, aguacate, papa fresca -> "Verdura".',
     '   - Gas LP -> "Gas". Aceite para freír/cocina -> "Aceite". Hielo -> "Hielo".',
-    '   - Servilletas, aluminio, guantes, vasos, charolas o bolsas que no estén en el catálogo -> "Desechables".',
+    '   - Servilletas, aluminio, guantes, vasos, charolas o bolsas no listadas -> "Desechables".',
     '   - Cualquier otro artículo -> "Otro".',
     '',
     'Devuelve EXCLUSIVAMENTE un objeto JSON válido con las llaves: "tienda" (string o null), "total_ticket" (number) e "items" (array).'
@@ -93,7 +137,7 @@ function round2(n) {
 }
 
 function normalizeGeminiPayload(parsed, insumos) {
-  const insumoIds = new Set(insumos.map(i => i.id));
+  const insumoById = new Map(insumos.map(i => [i.id, i]));
   const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
 
   const items = rawItems
@@ -101,14 +145,69 @@ function normalizeGeminiPayload(parsed, insumos) {
     .map(item => {
       const descripcion_ticket = String(item.descripcion_ticket || '').trim().slice(0, 140) || 'Artículo sin descripción';
       const monto = Math.max(0, round2(item.monto));
-      const matchedId = typeof item.insumo_id === 'string' && insumoIds.has(item.insumo_id)
-        ? item.insumo_id
-        : null;
-      const es_insumo = Boolean(item.es_insumo && matchedId);
-      const cantidadRaw = Number(item.cantidad_stock);
-      const cantidad_stock = es_insumo
-        ? Math.max(0, round2(Number.isFinite(cantidadRaw) && cantidadRaw > 0 ? cantidadRaw : 1))
+      const matchedIns = typeof item.insumo_id === 'string' ? insumoById.get(item.insumo_id) : null;
+      const es_insumo = Boolean(item.es_insumo && matchedIns);
+
+      const unidad_ticket = ALLOWED_TICKET_UNITS.includes(item.unidad_ticket)
+        ? item.unidad_ticket
+        : 'otro';
+      const cantTicketRaw = Number(item.cantidad_ticket);
+      const cantidad_ticket = Number.isFinite(cantTicketRaw) && cantTicketRaw > 0
+        ? round2(cantTicketRaw)
         : 0;
+
+      let cantidad_stock = 0;
+      let requiere_revision = Boolean(item.requiere_revision);
+      let nota_revision = typeof item.nota_revision === 'string' ? item.nota_revision.trim().slice(0, 180) : '';
+
+      if (es_insumo) {
+        const rawStock = Number(item.cantidad_stock);
+        cantidad_stock = Number.isFinite(rawStock) && rawStock > 0 ? round2(rawStock) : (cantidad_ticket || 1);
+
+        // Guardrail 1: si el insumo es en gramos y el ticket venía en kg, asegurar conversión ×1000
+        if (matchedIns.unidad === 'g' && unidad_ticket === 'kg' && cantidad_ticket > 0) {
+          const expectedGrams = Math.round(cantidad_ticket * 1000);
+          if (Math.abs(cantidad_stock - cantidad_ticket) < 0.05 && expectedGrams >= 50) {
+            cantidad_stock = expectedGrams;
+          }
+        }
+
+        // Guardrail 2: si el insumo es en ml y el ticket venía en L, asegurar conversión ×1000
+        if (matchedIns.unidad === 'ml' && unidad_ticket === 'L' && cantidad_ticket > 0) {
+          const expectedMl = Math.round(cantidad_ticket * 1000);
+          if (Math.abs(cantidad_stock - cantidad_ticket) < 0.05 && expectedMl >= 50) {
+            cantidad_stock = expectedMl;
+          }
+        }
+
+        // Guardrail 3: insumo en piezas (pza) nunca debe guardar pesos (kg/g) ni decimales sin revisión
+        if (matchedIns.unidad === 'pza') {
+          if (unidad_ticket === 'kg' || unidad_ticket === 'g') {
+            requiere_revision = true;
+            const pesoTxt = cantidad_ticket > 0 ? `${cantidad_ticket} ${unidad_ticket}` : unidad_ticket;
+            if (!nota_revision) {
+              nota_revision = `El ticket viene por peso (${pesoTxt}), pero "${matchedIns.nombre}" está en pza. Conviértelo a gramos (g) o captura piezas enteras.`;
+            }
+          } else if (!Number.isInteger(cantidad_stock)) {
+            requiere_revision = true;
+            if (!nota_revision) {
+              nota_revision = `Cantidad decimal (${cantidad_stock}) en insumo por piezas (pza). Verifica si debe ir en gramos (g) o en piezas enteras.`;
+            }
+          } else if (unidad_ticket === 'paq' && cantidad_ticket > 0 && cantidad_stock === cantidad_ticket) {
+            requiere_revision = true;
+            if (!nota_revision) {
+              nota_revision = `El ticket indica ${cantidad_ticket} paquete(s). Confirma el total de piezas (pza).`;
+            }
+          } else if (cantidad_stock >= 250 && monto > 0 && monto < 150) {
+            // Heurística de seguridad: ej. 785 "pza" de tomate por $25 claramente son gramos, no piezas
+            requiere_revision = true;
+            if (!nota_revision) {
+              nota_revision = `${cantidad_stock} pza parece estar en gramos (g) por el monto (${monto}). Revisa la unidad antes de guardar.`;
+            }
+          }
+        }
+      }
+
       const categoria_gasto = ALLOWED_CATEGORIES.includes(item.categoria_gasto)
         ? item.categoria_gasto
         : 'Otro';
@@ -117,8 +216,12 @@ function normalizeGeminiPayload(parsed, insumos) {
         descripcion_ticket,
         monto,
         es_insumo,
-        insumo_id: es_insumo ? matchedId : null,
+        insumo_id: es_insumo ? matchedIns.id : null,
         cantidad_stock,
+        cantidad_ticket,
+        unidad_ticket,
+        requiere_revision: es_insumo ? requiere_revision : false,
+        nota_revision: es_insumo && requiere_revision ? nota_revision : '',
         categoria_gasto
       };
     });
@@ -205,6 +308,13 @@ module.exports = async function handler(req, res) {
                 es_insumo: { type: 'BOOLEAN' },
                 insumo_id: { type: 'STRING', nullable: true },
                 cantidad_stock: { type: 'NUMBER' },
+                cantidad_ticket: { type: 'NUMBER' },
+                unidad_ticket: {
+                  type: 'STRING',
+                  enum: ALLOWED_TICKET_UNITS
+                },
+                requiere_revision: { type: 'BOOLEAN' },
+                nota_revision: { type: 'STRING', nullable: true },
                 categoria_gasto: {
                   type: 'STRING',
                   enum: ALLOWED_CATEGORIES
@@ -216,6 +326,10 @@ module.exports = async function handler(req, res) {
                 'es_insumo',
                 'insumo_id',
                 'cantidad_stock',
+                'cantidad_ticket',
+                'unidad_ticket',
+                'requiere_revision',
+                'nota_revision',
                 'categoria_gasto'
               ]
             }

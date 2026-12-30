@@ -395,6 +395,7 @@ export async function registrarTicketBatch({ tienda = '', metodoPago = 'Efectivo
   const tiendaSuffix = tiendaLimpia ? ` · ${tiendaLimpia}` : '';
 
   const stockPorInsumo = new Map();
+  const unidadCambioPorInsumo = new Map();
   let movimientosCreados = 0;
 
   for (const item of items) {
@@ -402,17 +403,23 @@ export async function registrarTicketBatch({ tienda = '', metodoPago = 'Efectivo
     if (monto <= 0) continue;
 
     if (item.esInsumo && item.insumoId) {
-      const cant = Number((Number(item.cantidad) || 0).toFixed(2));
+      const unidad = item.cambiarUnidadA || item.unidad || 'pza';
+      const cantRaw = Number(item.cantidad) || 0;
+      const cant = unidad === 'pza'
+        ? Math.round(cantRaw)
+        : Number(cantRaw.toFixed(2));
       if (cant <= 0) continue;
 
-      const unidad = item.unidad || 'pza';
       const insumoNombre = item.insumoNombre || item.descripcion || item.insumoId;
       stockPorInsumo.set(
         item.insumoId,
         Number(((stockPorInsumo.get(item.insumoId) || 0) + cant).toFixed(2))
       );
+      if (item.cambiarUnidadA) {
+        unidadCambioPorInsumo.set(item.insumoId, item.cambiarUnidadA);
+      }
 
-      batch.set(doc(colMovimientos), {
+      const movPayload = {
         fecha: serverTimestamp(),
         tipo: 'compra_insumo',
         categoria: 'Compra de insumo',
@@ -424,7 +431,13 @@ export async function registrarTicketBatch({ tienda = '', metodoPago = 'Efectivo
         unidad,
         origen_ticket: tiendaLimpia || 'Ticket IA',
         registrado_por: email
-      });
+      };
+      if (Number(item.cantidadTicket) > 0 && item.unidadTicket) {
+        movPayload.cantidad_ticket = Number(Number(item.cantidadTicket).toFixed(2));
+        movPayload.unidad_ticket = String(item.unidadTicket);
+      }
+
+      batch.set(doc(colMovimientos), movPayload);
       movimientosCreados++;
     } else {
       const categoria = item.categoriaGasto || 'Otro';
@@ -444,10 +457,14 @@ export async function registrarTicketBatch({ tienda = '', metodoPago = 'Efectivo
   }
 
   for (const [insumoId, totalCant] of stockPorInsumo.entries()) {
-    batch.update(doc(colInsumos, insumoId), {
+    const updatePayload = {
       stock_actual: increment(totalCant),
       actualizado: serverTimestamp()
-    });
+    };
+    if (unidadCambioPorInsumo.has(insumoId)) {
+      updatePayload.unidad = unidadCambioPorInsumo.get(insumoId);
+    }
+    batch.update(doc(colInsumos, insumoId), updatePayload);
   }
 
   if (movimientosCreados === 0) {
@@ -457,7 +474,8 @@ export async function registrarTicketBatch({ tienda = '', metodoPago = 'Efectivo
   await batch.commit();
   return {
     movimientosCreados,
-    insumosActualizados: stockPorInsumo.size
+    insumosActualizados: stockPorInsumo.size,
+    unidadesCorregidas: unidadCambioPorInsumo.size
   };
 }
 
@@ -508,4 +526,78 @@ export async function guardarReceta(productoId, ingredientes) {
     ingredientes: limpios,
     actualizado: serverTimestamp()
   });
+}
+
+/**
+ * Fusiona un insumo duplicado (`sourceId`) dentro del insumo canónico (`targetId`):
+ * - Suma el stock del duplicado al principal (opcional si tienen la misma unidad).
+ * - Reasigna recetas que usaban `sourceId` hacia `targetId`.
+ * - Reasigna movimientos históricos (`insumo_id == sourceId`) hacia `targetId`.
+ * - Elimina el documento duplicado `sourceId`.
+ */
+export async function fusionarInsumos({ sourceId, targetId, sumarStock = true }) {
+  if (!sourceId || !targetId || sourceId === targetId) {
+    throw new Error('Selecciona dos insumos distintos para fusionar.');
+  }
+
+  const [insSnap, recSnap, movSnap] = await Promise.all([
+    getDocsFromServer(colInsumos),
+    getDocsFromServer(colRecetas),
+    getDocsFromServer(query(colMovimientos, where('insumo_id', '==', sourceId)))
+  ]);
+
+  const sourceDoc = insSnap.docs.find(d => d.id === sourceId);
+  const targetDoc = insSnap.docs.find(d => d.id === targetId);
+  if (!sourceDoc) throw new Error('El insumo duplicado ya no existe.');
+  if (!targetDoc) throw new Error('El insumo principal no existe.');
+
+  const sourceData = sourceDoc.data();
+  const stockSumado = sumarStock ? Math.max(0, Number(sourceData.stock_actual) || 0) : 0;
+
+  const ops = [];
+  if (stockSumado > 0) {
+    ops.push(b => b.update(doc(colInsumos, targetId), {
+      stock_actual: increment(Number(stockSumado.toFixed(2))),
+      actualizado: serverTimestamp()
+    }));
+  }
+
+  let recetasActualizadas = 0;
+  for (const rDoc of recSnap.docs) {
+    const ings = Array.isArray(rDoc.data().ingredientes) ? rDoc.data().ingredientes : [];
+    if (!ings.some(i => i.insumoId === sourceId)) continue;
+
+    const mergedMap = new Map();
+    for (const ing of ings) {
+      const id = ing.insumoId === sourceId ? targetId : ing.insumoId;
+      const qty = Number(ing.cantidad) || 0;
+      if (qty <= 0) continue;
+      mergedMap.set(id, Number(((mergedMap.get(id) || 0) + qty).toFixed(2)));
+    }
+    const nuevos = [...mergedMap.entries()].map(([insumoId, cantidad]) => ({ insumoId, cantidad }));
+    ops.push(b => b.set(rDoc.ref, {
+      productoId: rDoc.id,
+      ingredientes: nuevos,
+      actualizado: serverTimestamp()
+    }));
+    recetasActualizadas++;
+  }
+
+  let movimientosActualizados = 0;
+  for (const mDoc of movSnap.docs) {
+    ops.push(b => b.update(mDoc.ref, { insumo_id: targetId }));
+    movimientosActualizados++;
+  }
+
+  ops.push(b => b.delete(doc(colInsumos, sourceId)));
+
+  // Ejecutar en lotes seguros (< 450 ops por writeBatch)
+  const CHUNK = 400;
+  for (let i = 0; i < ops.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    ops.slice(i, i + CHUNK).forEach(fn => fn(batch));
+    await batch.commit();
+  }
+
+  return { recetasActualizadas, movimientosActualizados, stockSumado };
 }

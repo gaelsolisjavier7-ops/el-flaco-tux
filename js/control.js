@@ -35,7 +35,8 @@ import {
   registrarTicketBatch,
   anularMovimiento,
   guardarInsumo,
-  guardarReceta
+  guardarReceta,
+  fusionarInsumos
 } from './control-db.js';
 
 const $ = id => document.getElementById(id);
@@ -973,6 +974,89 @@ $('form-compra').addEventListener('submit', async e => {
 // 2B. ESCANEO DE TICKETS CON IA (COMPRESIÓN + CONFIRMACIÓN BATCH)
 // =========================================================================
 const TICKET_EXPENSE_CATEGORIES = ['Verdura', 'Gas', 'Aceite', 'Hielo', 'Desechables', 'Otro'];
+const INSUMO_STOPWORDS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'para', 'en', 'a', 'con']);
+const CANONICAL_INSUMO_IDS = new Set(INITIAL_INSUMOS.map(i => i.id));
+const WEIGHT_KEYWORDS = [
+  'cebolla', 'tomate', 'jitomate', 'lechuga', 'chile', 'jalapeno', 'cilantro',
+  'limon', 'aguacate', 'papa', 'papas', 'queso asadero', 'queso fundir',
+  'carne molida', 'molida', 'jamon', 'tocino', 'harina', 'azucar', 'sal', 'tajin'
+];
+const LIQUID_KEYWORDS = [
+  'salsa', 'aceite', 'aderezo', 'ranch', 'bbq', 'buffalo', 'catsup',
+  'mostaza', 'mayonesa', 'leche', 'crema', 'agua', 'refresco'
+];
+
+function normalizeInsumoKey(text) {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w && !INSUMO_STOPWORDS.has(w))
+    .map(w => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w))
+    .join(' ');
+}
+
+function suggestUnitForName(nombre) {
+  const norm = String(nombre || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (!norm.trim()) return 'pza';
+  if (LIQUID_KEYWORDS.some(k => norm.includes(k))) return 'ml';
+  if (WEIGHT_KEYWORDS.some(k => norm.includes(k))) return 'g';
+  return 'pza';
+}
+
+function isLikelyWeightInsumo(ins) {
+  if (!ins || ins.unidad !== 'pza') return false;
+  const stock = Number(ins.stock_actual) || 0;
+  if (stock > 0 && !Number.isInteger(stock)) return true;
+  const norm = String(ins.nombre || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  // Excluir insumos intencionalmente contados por pieza (ej. tocino solo si tiene decimal)
+  const produceWords = ['cebolla', 'tomate', 'jitomate', 'lechuga', 'chile', 'jalapeno', 'cilantro', 'limon', 'aguacate', 'papa'];
+  return produceWords.some(k => norm.includes(k));
+}
+
+function findDuplicateInsumoGroups(insumos) {
+  const groups = new Map();
+  for (const ins of insumos) {
+    const key = normalizeInsumoKey(ins.nombre);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(ins);
+  }
+  const result = [];
+  for (const [key, list] of groups.entries()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => {
+      const aCanon = CANONICAL_INSUMO_IDS.has(a.id) ? 0 : 1;
+      const bCanon = CANONICAL_INSUMO_IDS.has(b.id) ? 0 : 1;
+      if (aCanon !== bCanon) return aCanon - bCanon;
+      return (Number(b.stock_actual) || 0) - (Number(a.stock_actual) || 0);
+    });
+    result.push({ key, items: list });
+  }
+  return result;
+}
+
+function getCanonicalInsumosForAI(insumos) {
+  const byKey = new Map();
+  for (const ins of insumos) {
+    const key = normalizeInsumoKey(ins.nombre) || ins.id;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, ins);
+    } else if (CANONICAL_INSUMO_IDS.has(ins.id) && !CANONICAL_INSUMO_IDS.has(prev.id)) {
+      byKey.set(key, ins);
+    }
+  }
+  return [...byKey.values()].map(i => ({ id: i.id, nombre: i.nombre, unidad: i.unidad }));
+}
 
 async function compressImageToBase64(file, maxWidth = 1200, quality = 0.75) {
   let source = null;
@@ -1061,6 +1145,11 @@ function openTicketConfirmModal(ticketData) {
       insumoId: validInsumo ? it.insumo_id : '',
       categoriaGasto: cat,
       cantidad: validInsumo ? (Number(it.cantidad_stock) || 1) : 0,
+      cantidadTicket: Number(it.cantidad_ticket) || 0,
+      unidadTicket: String(it.unidad_ticket || ''),
+      requiereRevision: Boolean(it.requiere_revision),
+      notaRevision: String(it.nota_revision || '').trim(),
+      cambiarUnidadA: null,
       monto: Number(it.monto) || 0
     };
   });
@@ -1073,6 +1162,11 @@ function openTicketConfirmModal(ticketData) {
       insumoId: '',
       categoriaGasto: 'Otro',
       cantidad: 0,
+      cantidadTicket: 0,
+      unidadTicket: '',
+      requiereRevision: false,
+      notaRevision: '',
+      cambiarUnidadA: null,
       monto: totalDetectado || 0
     });
   }
@@ -1150,10 +1244,18 @@ function openTicketConfirmModal(ticketData) {
       'aria-label': 'Destino del artículo',
       onChange: () => {
         const val = sel.value;
+        row.cambiarUnidadA = null;
         if (val.startsWith('ins:')) {
           row.esInsumo = true;
           row.insumoId = val.slice(4);
-          if (!row.cantidad || row.cantidad <= 0) row.cantidad = 1;
+          const targetIns = insumoMap.get(row.insumoId);
+          if (targetIns?.unidad === 'g' && row.unidadTicket === 'kg' && row.cantidadTicket > 0) {
+            row.cantidad = Math.round(row.cantidadTicket * 1000);
+          } else if (targetIns?.unidad === 'ml' && row.unidadTicket === 'L' && row.cantidadTicket > 0) {
+            row.cantidad = Math.round(row.cantidadTicket * 1000);
+          } else if (!row.cantidad || row.cantidad <= 0) {
+            row.cantidad = 1;
+          }
         } else {
           row.esInsumo = false;
           row.insumoId = '';
@@ -1167,14 +1269,53 @@ function openTicketConfirmModal(ticketData) {
     return sel;
   }
 
+  function getRowWarning(row) {
+    if (!row.checked || !row.esInsumo || !row.insumoId) return null;
+    const ins = insumoMap.get(row.insumoId);
+    if (!ins) return null;
+    const unit = row.cambiarUnidadA || ins.unidad || 'pza';
+    const cant = Number(row.cantidad) || 0;
+
+    if (unit === 'pza') {
+      if (row.unidadTicket === 'kg' || row.unidadTicket === 'g') {
+        const pesoTxt = row.cantidadTicket > 0 ? `${row.cantidadTicket} ${row.unidadTicket}` : row.unidadTicket;
+        return {
+          kind: 'weight_in_pza',
+          text: row.notaRevision || `El ticket viene por peso (${pesoTxt}), pero "${ins.nombre}" está en pza.`
+        };
+      }
+      if (cant > 0 && !Number.isInteger(cant)) {
+        return {
+          kind: 'decimal_pza',
+          text: `"${ins.nombre}" está en piezas (pza) pero tiene cantidad decimal (${cant}). Cámbialo a gramos (g) o captura piezas enteras.`
+        };
+      }
+      if (row.unidadTicket === 'paq' && row.cantidadTicket > 0 && cant === row.cantidadTicket) {
+        return {
+          kind: 'pack_in_pza',
+          text: row.notaRevision || `El ticket indica ${row.cantidadTicket} paquete(s). Confirma cuántas piezas (pza) trae en total.`
+        };
+      }
+      if (row.requiereRevision && row.notaRevision) {
+        return { kind: 'generic', text: row.notaRevision };
+      }
+    }
+    return null;
+  }
+
+  function computeSuggestedGrams(row) {
+    if (row.unidadTicket === 'kg' && row.cantidadTicket > 0) return Math.round(row.cantidadTicket * 1000);
+    if (row.unidadTicket === 'g' && row.cantidadTicket > 0) return Math.round(row.cantidadTicket);
+    const c = Number(row.cantidad) || 0;
+    if (c > 0 && c < 25) return Math.round(c * 1000);
+    return Math.max(1, Math.round(c));
+  }
+
   function renderRows() {
     listWrap.replaceChildren(
       ...rows.map(row => {
-        const rowCard = el('div', {
-          className: 'ticket-row' +
-            (row.esInsumo ? ' is-insumo' : '') +
-            (!row.checked ? ' unchecked' : '')
-        });
+        const rowCard = el('div', { className: 'ticket-row' });
+        const warnSlot = el('div');
 
         const chk = el('input', {
           type: 'checkbox',
@@ -1183,7 +1324,7 @@ function openTicketConfirmModal(ticketData) {
           'aria-label': 'Incluir este artículo',
           onChange: () => {
             row.checked = chk.checked;
-            rowCard.classList.toggle('unchecked', !row.checked);
+            refreshRowState();
             updateSummary();
           }
         });
@@ -1201,8 +1342,7 @@ function openTicketConfirmModal(ticketData) {
           className: 'ticket-row-controls' + (row.esInsumo ? '' : ' no-qty')
         });
 
-        const insObj = row.esInsumo ? insumoMap.get(row.insumoId) : null;
-        const qtyLabel = el('span', { text: insObj ? `Cant. (${insObj.unidad})` : 'Cantidad' });
+        const qtyLabel = el('span');
         const qtyInput = el('input', {
           type: 'number',
           min: '0.01',
@@ -1210,7 +1350,10 @@ function openTicketConfirmModal(ticketData) {
           inputmode: 'decimal',
           value: row.esInsumo ? String(row.cantidad || '') : '',
           placeholder: '0',
-          onInput: () => { row.cantidad = Number(qtyInput.value) || 0; }
+          onInput: () => {
+            row.cantidad = Number(qtyInput.value) || 0;
+            refreshRowState();
+          }
         });
         const qtyField = el('label', { className: 'ticket-mini-field', hidden: !row.esInsumo }, qtyLabel, qtyInput);
 
@@ -1232,14 +1375,8 @@ function openTicketConfirmModal(ticketData) {
         );
 
         const destSelect = buildDestSelect(row, () => {
-          const nuevoIns = row.esInsumo ? insumoMap.get(row.insumoId) : null;
-          rowCard.classList.toggle('is-insumo', row.esInsumo);
-          controlsWrap.classList.toggle('no-qty', !row.esInsumo);
-          qtyField.hidden = !row.esInsumo;
-          qtyLabel.textContent = nuevoIns ? `Cant. (${nuevoIns.unidad})` : 'Cantidad';
-          if (row.esInsumo && (!qtyInput.value || Number(qtyInput.value) <= 0)) {
-            qtyInput.value = String(row.cantidad || 1);
-          }
+          qtyInput.value = row.esInsumo ? String(row.cantidad || 1) : '';
+          refreshRowState();
           updateSummary();
         });
         const destField = el('label', { className: 'ticket-mini-field' },
@@ -1247,11 +1384,101 @@ function openTicketConfirmModal(ticketData) {
           destSelect
         );
 
+        function refreshRowState() {
+          const ins = row.esInsumo ? insumoMap.get(row.insumoId) : null;
+          const unit = row.cambiarUnidadA || ins?.unidad || 'pza';
+          const warn = getRowWarning(row);
+
+          rowCard.classList.toggle('is-insumo', row.esInsumo);
+          rowCard.classList.toggle('unchecked', !row.checked);
+          rowCard.classList.toggle('has-warn', Boolean(warn));
+          controlsWrap.classList.toggle('no-qty', !row.esInsumo);
+          qtyField.hidden = !row.esInsumo;
+          qtyInput.step = unit === 'pza' ? '1' : 'any';
+          qtyLabel.textContent = row.esInsumo
+            ? (row.cambiarUnidadA ? `Cant. (${unit} • actualizará)` : `Cant. (${unit})`)
+            : 'Cantidad';
+
+          if (!warn) {
+            warnSlot.replaceChildren();
+            warnSlot.hidden = true;
+            return;
+          }
+
+          const actionBtns = [];
+          if (warn.kind === 'weight_in_pza' || warn.kind === 'decimal_pza') {
+            const grams = computeSuggestedGrams(row);
+            actionBtns.push(
+              el('button', {
+                type: 'button',
+                className: 'ticket-fix-btn',
+                text: `Cambiar a gramos (${grams} g)`,
+                onClick: () => {
+                  row.cambiarUnidadA = 'g';
+                  row.cantidad = grams;
+                  row.requiereRevision = false;
+                  qtyInput.value = String(grams);
+                  refreshRowState();
+                  updateSummary();
+                }
+              }),
+              el('button', {
+                type: 'button',
+                className: 'ticket-fix-btn soft',
+                text: 'Pasar a Gasto: Verdura',
+                onClick: () => {
+                  row.esInsumo = false;
+                  row.insumoId = '';
+                  row.cambiarUnidadA = null;
+                  row.categoriaGasto = 'Verdura';
+                  destSelect.value = 'cat:Verdura';
+                  refreshRowState();
+                  updateSummary();
+                }
+              })
+            );
+          } else if (warn.kind === 'pack_in_pza') {
+            const packs = Math.max(1, Math.round(row.cantidadTicket || 1));
+            [8, 12, 16, 20].forEach(perPack => {
+              const totalPzas = packs * perPack;
+              actionBtns.push(
+                el('button', {
+                  type: 'button',
+                  className: 'ticket-fix-btn soft',
+                  text: `×${perPack} (${totalPzas} pza)`,
+                  onClick: () => {
+                    row.cantidad = totalPzas;
+                    row.requiereRevision = false;
+                    qtyInput.value = String(totalPzas);
+                    refreshRowState();
+                    updateSummary();
+                  }
+                })
+              );
+            });
+          }
+
+          warnSlot.hidden = false;
+          warnSlot.replaceChildren(
+            el('div', { className: 'ticket-warn-box' },
+              el('span', { text: `⚠️ ${warn.text}` }),
+              actionBtns.length ? el('div', { className: 'ticket-warn-actions' }, actionBtns) : null
+            )
+          );
+        }
+
+        const ticketTag = (row.cantidadTicket > 0 && row.unidadTicket && row.unidadTicket !== 'otro')
+          ? el('span', { className: 'ticket-meta-tag', text: `Ticket: ${row.cantidadTicket} ${row.unidadTicket}` })
+          : null;
+
         controlsWrap.append(destField, qtyField, montoField);
         rowCard.append(
           el('div', { className: 'ticket-row-head' }, chk, descInput),
-          controlsWrap
+          ticketTag,
+          controlsWrap,
+          warnSlot
         );
+        refreshRowState();
         return rowCard;
       })
     );
@@ -1277,12 +1504,19 @@ function openTicketConfirmModal(ticketData) {
         if (!ins) {
           return toast('Uno de los insumos seleccionados ya no existe.');
         }
+        const unidadFinal = r.cambiarUnidadA || ins.unidad || 'pza';
+        if (unidadFinal === 'pza' && !Number.isInteger(cant)) {
+          return toast(`"${ins.nombre}" está en pza y tiene decimal (${cant}). Cámbialo a gramos (g) o ingresa piezas enteras.`);
+        }
         payloadItems.push({
           esInsumo: true,
           insumoId: ins.id,
           insumoNombre: ins.nombre,
           unidad: ins.unidad,
+          cambiarUnidadA: r.cambiarUnidadA || null,
           cantidad: cant,
+          cantidadTicket: r.cantidadTicket || 0,
+          unidadTicket: r.unidadTicket || '',
           monto,
           descripcion: r.descripcion
         });
@@ -1308,7 +1542,10 @@ function openTicketConfirmModal(ticketData) {
       const stockTxt = res.insumosActualizados > 0
         ? ` · ${res.insumosActualizados} ${res.insumosActualizados === 1 ? 'insumo sumado' : 'insumos sumados'}`
         : '';
-      toast(`Ticket guardado: ${res.movimientosCreados} movs${stockTxt}`);
+      const unitTxt = res.unidadesCorregidas > 0
+        ? ` · ${res.unidadesCorregidas} unidad(es) a g`
+        : '';
+      toast(`Ticket guardado: ${res.movimientosCreados} movs${stockTxt}${unitTxt}`);
     } catch (err) {
       console.error('[TicketBatch] Error:', err);
       toast(err?.message || 'Error al guardar el ticket.');
@@ -1343,6 +1580,11 @@ function openTicketConfirmModal(ticketData) {
           insumoId: '',
           categoriaGasto: 'Otro',
           cantidad: 0,
+          cantidadTicket: 0,
+          unidadTicket: '',
+          requiereRevision: false,
+          notaRevision: '',
+          cambiarUnidadA: null,
           monto: 0
         });
         renderRows();
@@ -1371,11 +1613,7 @@ async function handleTicketFileChange(file) {
 
   try {
     const imageBase64 = await compressImageToBase64(file, 1200, 0.75);
-    const insumosPayload = state.insumos.map(i => ({
-      id: i.id,
-      nombre: i.nombre,
-      unidad: i.unidad
-    }));
+    const insumosPayload = getCanonicalInsumosForAI(state.insumos);
 
     const res = await fetch('/api/escanear-ticket', {
       method: 'POST',
@@ -1415,6 +1653,26 @@ $('ticket-file-input')?.addEventListener('change', e => {
 function renderInventario() {
   const isEmpty = state.insumos.length === 0;
   $('inv-empty-box').hidden = !isEmpty;
+
+  const dupGroups = findDuplicateInsumoGroups(state.insumos);
+  const weightIssues = state.insumos.filter(isLikelyWeightInsumo);
+  const healthBanner = $('inv-health-banner');
+  if (healthBanner) {
+    const hasIssues = dupGroups.length > 0 || weightIssues.length > 0;
+    healthBanner.hidden = !hasIssues;
+    if (hasIssues) {
+      const parts = [];
+      if (dupGroups.length) {
+        const sample = dupGroups[0].items.map(i => i.nombre).join(' / ');
+        parts.push(`${dupGroups.length} duplicado(s) (${sample})`);
+      }
+      if (weightIssues.length) {
+        parts.push(`${weightIssues.length} insumo(s) por peso guardados en pza`);
+      }
+      $('inv-health-title').textContent = '⚠️ Inconsistencias detectadas en inventario';
+      $('inv-health-desc').textContent = parts.join(' · ');
+    }
+  }
 
   const missingCount = INITIAL_INSUMOS.filter(i => !state.insumos.some(x => x.id === i.id)).length;
   $('btn-sync-missing').hidden = isEmpty || missingCount === 0;
@@ -1580,13 +1838,28 @@ function renderInventario() {
 
 function openInsumoModal(existing = null) {
   const isNew = !existing;
+  let userPickedUnit = Boolean(existing);
   const nombreInput = el('input', { type: 'text', required: true, value: existing?.nombre || '', placeholder: 'Ej. Jamón' });
   const catSelect = el('select', { required: true },
     INSUMO_CATEGORIES.map(c => el('option', { value: c, text: c, selected: (existing?.categoria || 'Proteínas') === c }))
   );
-  const unidadSelect = el('select', { required: true },
-    ['pza', 'g', 'ml'].map(u => el('option', { value: u, text: u, selected: (existing?.unidad || 'pza') === u }))
+  const UNIT_LABELS = {
+    pza: 'pza (piezas enteras)',
+    g: 'g (gramos / peso)',
+    ml: 'ml (mililitros / líquidos)'
+  };
+  const unidadSelect = el('select', {
+    required: true,
+    onChange: () => { userPickedUnit = true; }
+  },
+    ['pza', 'g', 'ml'].map(u => el('option', { value: u, text: UNIT_LABELS[u], selected: (existing?.unidad || 'pza') === u }))
   );
+  if (isNew) {
+    nombreInput.addEventListener('input', () => {
+      if (userPickedUnit) return;
+      unidadSelect.value = suggestUnitForName(nombreInput.value);
+    });
+  }
   const stockInput = el('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', required: true, value: String(existing?.stock_actual ?? 0) });
   const minInput = el('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', required: true, value: String(existing?.stock_minimo ?? 10) });
 
@@ -1598,6 +1871,13 @@ function openInsumoModal(existing = null) {
       e.preventDefault();
       const nombre = nombreInput.value.trim();
       if (!nombre) return toast('Escribe un nombre');
+      if (isNew) {
+        const key = normalizeInsumoKey(nombre);
+        const dup = state.insumos.find(i => normalizeInsumoKey(i.nombre) === key);
+        if (dup) {
+          return toast(`Ya existe "${dup.nombre}" (${dup.unidad}). Edítalo en lugar de duplicarlo.`);
+        }
+      }
       saveBtn.disabled = true;
       saveBtn.textContent = 'Guardando…';
       try {
@@ -1632,6 +1912,144 @@ function openInsumoModal(existing = null) {
   );
 
   openModal(isNew ? 'Nuevo insumo' : existing.nombre, form);
+}
+
+function openInventoryCleanupModal() {
+  const dupGroups = findDuplicateInsumoGroups(state.insumos);
+  const weightIssues = state.insumos.filter(isLikelyWeightInsumo);
+  const nodes = [];
+
+  if (dupGroups.length) {
+    nodes.push(el('span', { className: 'kicker', text: 'INSUMOS DUPLICADOS' }));
+    nodes.push(el('p', { className: 'muted', text: 'Elige el insumo principal a conservar; el duplicado se fusionará (stock, recetas y movimientos históricos).' }));
+
+    for (const group of dupGroups) {
+      let targetId = group.items[0].id;
+      let sumarStock = true;
+      const radioName = 'dup-' + group.key.replace(/\s+/g, '-');
+
+      const sumChk = el('input', {
+        type: 'checkbox',
+        checked: true,
+        onChange: () => { sumarStock = sumChk.checked; }
+      });
+
+      const mergeBtn = el('button', {
+        type: 'button',
+        className: 'btn btn-lime btn-sm full',
+        text: `Fusionar en "${group.items[0].nombre}"`,
+        onClick: async () => {
+          const sources = group.items.filter(i => i.id !== targetId);
+          if (!sources.length) return;
+          mergeBtn.disabled = true;
+          mergeBtn.textContent = 'Fusionando…';
+          try {
+            let movs = 0;
+            let recs = 0;
+            for (const src of sources) {
+              const res = await fusionarInsumos({ sourceId: src.id, targetId, sumarStock });
+              movs += res.movimientosActualizados;
+              recs += res.recetasActualizadas;
+            }
+            toast(`Fusionado · ${movs} movs y ${recs} recetas actualizados`);
+            closeModal();
+          } catch (err) {
+            console.error('[Fusionar] Error:', err);
+            toast(err?.message || 'No se pudo fusionar el insumo.');
+            mergeBtn.disabled = false;
+            mergeBtn.textContent = 'Reintentar fusión';
+          }
+        }
+      });
+
+      const optionNodes = group.items.map((ins, idx) => {
+        const radio = el('input', {
+          type: 'radio',
+          name: radioName,
+          checked: idx === 0,
+          onChange: () => {
+            targetId = ins.id;
+            mergeBtn.textContent = `Fusionar en "${ins.nombre}"`;
+          }
+        });
+        const badge = CANONICAL_INSUMO_IDS.has(ins.id) ? ' · principal' : '';
+        return el('div', { className: 'dup-option' },
+          el('label', null,
+            radio,
+            el('div', null,
+              el('strong', { text: ins.nombre }),
+              el('small', { text: `ID: ${ins.id}${badge} · Stock: ${ins.stock_actual} ${ins.unidad}` })
+            )
+          )
+        );
+      });
+
+      nodes.push(
+        el('div', { className: 'dup-group-card' },
+          ...optionNodes,
+          el('label', { className: 'muted dup-sum-check' },
+            sumChk,
+            'Sumar el stock del duplicado al principal'
+          ),
+          mergeBtn
+        )
+      );
+    }
+  }
+
+  if (weightIssues.length) {
+    nodes.push(el('span', { className: 'kicker', text: 'UNIDADES POR PESO GUARDADAS EN PZA' }));
+    nodes.push(el('p', { className: 'muted', text: 'Estos insumos tienen stock decimal o suelen comprarse por kilo/gramo, pero están configurados en piezas (pza).' }));
+
+    for (const ins of weightIssues) {
+      const stockNum = Number(ins.stock_actual) || 0;
+      const convertedStock = (stockNum > 0 && stockNum < 25 && !Number.isInteger(stockNum))
+        ? Math.round(stockNum * 1000)
+        : Math.round(stockNum);
+
+      const fixBtn = el('button', {
+        type: 'button',
+        className: 'btn btn-dark btn-sm',
+        text: `Pasar a g (${convertedStock} g)`,
+        onClick: async () => {
+          fixBtn.disabled = true;
+          fixBtn.textContent = 'Actualizando…';
+          try {
+            const minActual = Number(ins.stock_minimo) || 0;
+            const nuevoMin = minActual > 0 && minActual < 50 ? 500 : minActual;
+            await guardarInsumo(ins.id, {
+              ...ins,
+              unidad: 'g',
+              stock_actual: convertedStock,
+              stock_minimo: nuevoMin
+            });
+            toast(`${ins.nombre} actualizado a gramos (${convertedStock} g)`);
+            closeModal();
+          } catch (err) {
+            console.error('[Unidad] Error:', err);
+            toast('No se pudo cambiar la unidad.');
+            fixBtn.disabled = false;
+          }
+        }
+      });
+
+      nodes.push(
+        el('div', { className: 'dup-option' },
+          el('div', null,
+            el('strong', { text: ins.nombre }),
+            el('small', { text: `Actual: ${ins.stock_actual} ${ins.unidad} · Mínimo: ${ins.stock_minimo}` })
+          ),
+          fixBtn
+        )
+      );
+    }
+  }
+
+  if (!nodes.length) {
+    nodes.push(el('p', { className: 'muted', text: 'No hay duplicados ni unidades inconsistentes.' }));
+  }
+
+  openModal('Limpieza de inventario', nodes);
 }
 
 function openRecipeModal(prod) {
@@ -1752,6 +2170,7 @@ async function handleLoadInsumos(btn) {
 $('btn-load-insumos').addEventListener('click', () => handleLoadInsumos($('btn-load-insumos')));
 $('btn-sync-missing').addEventListener('click', () => handleLoadInsumos($('btn-sync-missing')));
 $('btn-new-insumo').addEventListener('click', () => openInsumoModal(null));
+$('btn-fix-inv-health')?.addEventListener('click', openInventoryCleanupModal);
 
 $('btn-seed-recetas').addEventListener('click', async () => {
   const btn = $('btn-seed-recetas');
