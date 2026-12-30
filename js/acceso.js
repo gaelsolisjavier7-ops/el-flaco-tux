@@ -4,7 +4,7 @@ import {initializeAppCheck, ReCaptchaEnterpriseProvider} from 'https://www.gstat
 import {initializeAuth, inMemoryPersistence, browserPopupRedirectResolver,
   GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged}
   from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import {getFirestore, getDocsFromServer, query, limit, collection, where, doc, getDocFromServer, runTransaction, Bytes, addDoc, serverTimestamp}
+import {getFirestore, getDocsFromServer, query, limit, collection, where, doc, getDocFromServer, setDoc, runTransaction, Bytes, addDoc, serverTimestamp}
   from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 // Clave pública de sitio (reCAPTCHA Enterprise creada en el proyecto `entre3-finanzas`).
@@ -65,6 +65,17 @@ export async function ingresar() {
 
 const catalog = collection(db, 'productos_tux');
 const coverDoc = id => doc(catalog, id, 'fotos', 'portada');
+const hoursDoc = () => doc(db, 'config', 'horarios_tux');
+
+export async function leerHorarios() {
+  const snap = await getDocFromServer(hoursDoc());
+  return snap.exists() ? snap.data() : null;
+}
+
+export async function guardarHorarios(horarios) {
+  await setDoc(hoursDoc(), horarios);
+  return horarios;
+}
 
 export async function listar(privado = false) {
   const result = await getDocsFromServer(

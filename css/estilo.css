@@ -234,6 +234,16 @@ input[type=checkbox],input[type=radio]{accent-color:var(--green);height:18px;wid
 .entry p{margin:12px auto 0;max-width:325px}
 #authStatus:empty{display:none}
 #leave{padding:8px 0}
+.hours-card-btn{background:var(--surface-elevated);border:1.5px solid var(--line-strong);border-radius:var(--radius-sm);padding:12px 14px;width:100%;text-align:left}
+.hours-quick-box,.hours-preview-box{background:var(--surface-subtle);border:1px solid var(--line);border-radius:var(--radius-sm);padding:12px;display:grid;gap:8px}
+.hours-quick-box strong,.hours-preview-box strong{font-size:13.5px}
+.hours-days-list{display:grid;gap:8px}
+.hours-day-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:var(--surface-elevated);border:1px solid var(--line);border-radius:var(--radius-sm);padding:9px 11px}
+.hours-day-row.is-off{opacity:.72;background:var(--surface-subtle)}
+.hours-day-toggle{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:14px;min-width:108px;cursor:pointer}
+.hours-day-times{display:flex;align-items:center;gap:6px;margin-left:auto}
+.hours-day-times input[type="time"]{background:var(--paper);border:1.5px solid var(--line-strong);border-radius:10px;padding:6px 8px;min-height:40px;font-size:14px;font-weight:700}
+.hours-day-closed{font-size:13px;font-weight:700;color:var(--muted-ink);margin-left:auto}
 .hp-field{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
 
 @keyframes sheetPop{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}

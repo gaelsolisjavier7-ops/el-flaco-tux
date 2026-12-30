@@ -350,6 +350,43 @@ service cloud.firestore {
       allow read, create, update, delete: if esSuperAdmin();
     }
 
+    match /config/horarios_tux {
+      function horaValida(h) {
+        return h is string && h.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+      }
+
+      function diaHorarioValido(dia) {
+        return dia is map
+          && dia.keys().hasOnly(['open', 'start', 'end'])
+          && dia.keys().hasAll(['open', 'start', 'end'])
+          && dia.open is bool
+          && horaValida(dia.start)
+          && horaValida(dia.end);
+      }
+
+      function horarioTuxValido(d) {
+        return d.keys().hasOnly(['modo', 'nota', 'dias'])
+          && d.keys().hasAll(['modo', 'nota', 'dias'])
+          && d.modo in ['auto', 'open', 'closed']
+          && d.nota is string
+          && d.nota.size() <= 160
+          && d.dias is map
+          && d.dias.keys().hasOnly(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])
+          && d.dias.keys().hasAll(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])
+          && diaHorarioValido(d.dias.mon)
+          && diaHorarioValido(d.dias.tue)
+          && diaHorarioValido(d.dias.wed)
+          && diaHorarioValido(d.dias.thu)
+          && diaHorarioValido(d.dias.fri)
+          && diaHorarioValido(d.dias.sat)
+          && diaHorarioValido(d.dias.sun);
+      }
+
+      allow get: if true;
+      allow create, update: if propietarioTux() && horarioTuxValido(request.resource.data);
+      allow delete: if false;
+    }
+
     match /config/{documento} {
       allow read, create, update, delete: if esSuperAdmin();
     }
