@@ -601,3 +601,31 @@ export async function fusionarInsumos({ sourceId, targetId, sumarStock = true })
 
   return { recetasActualizadas, movimientosActualizados, stockSumado };
 }
+
+/**
+ * Elimina un insumo del inventario y limpia cualquier referencia en recetas.
+ * Conserva el historial de movimientos previos para no alterar el Corte del Día.
+ */
+export async function eliminarInsumo(insumoId) {
+  if (!insumoId) throw new Error('Insumo inválido.');
+
+  const recSnap = await getDocsFromServer(colRecetas);
+  const batch = writeBatch(db);
+  let recetasActualizadas = 0;
+
+  for (const rDoc of recSnap.docs) {
+    const ings = Array.isArray(rDoc.data().ingredientes) ? rDoc.data().ingredientes : [];
+    if (!ings.some(i => i.insumoId === insumoId)) continue;
+    const filtrados = ings.filter(i => i.insumoId !== insumoId);
+    batch.set(rDoc.ref, {
+      productoId: rDoc.id,
+      ingredientes: filtrados,
+      actualizado: serverTimestamp()
+    });
+    recetasActualizadas++;
+  }
+
+  batch.delete(doc(colInsumos, insumoId));
+  await batch.commit();
+  return { recetasActualizadas };
+}

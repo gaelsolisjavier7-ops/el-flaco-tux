@@ -12,15 +12,6 @@ const ALLOWED_CATEGORIES = ['Verdura', 'Gas', 'Aceite', 'Hielo', 'Desechables', 
 const ALLOWED_TICKET_UNITS = ['kg', 'g', 'L', 'ml', 'pza', 'paq', 'otro'];
 const MAX_BASE64_LENGTH = 6_000_000; // ~4.5 MB de imagen JPEG
 
-const STOPWORDS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'para', 'en', 'a', 'con']);
-const CANONICAL_IDS = new Set([
-  'carne-res', 'salchicha-hotdog', 'boneless', 'tocino',
-  'pan-hamburguesa', 'pan-hotdog', 'papas-francesa', 'dedos-queso', 'aros-cebolla', 'pina',
-  'queso-amarillo', 'queso-asadero', 'salsa-bbq', 'salsa-buffalo', 'aderezo-ranch',
-  'salsa-mango-habanero', 'salsa-parmesano', 'tajin',
-  'caja-hamburguesa', 'charola-hotdog', 'caja-boneless', 'vaso-salsa', 'bolsas'
-]);
-
 function sendJson(res, status, payload) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -49,18 +40,6 @@ function sanitizeBase64(raw) {
   return stripped;
 }
 
-function normalizeNameKey(text) {
-  return String(text || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter(w => w && !STOPWORDS.has(w))
-    .map(w => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w))
-    .join(' ');
-}
-
 function sanitizeInsumos(raw) {
   if (!Array.isArray(raw)) return [];
   const byId = new Map();
@@ -73,20 +52,7 @@ function sanitizeInsumos(raw) {
     byId.set(id, { id, nombre, unidad });
     if (byId.size >= 200) break;
   }
-
-  // Evitar enviar insumos duplicados con nombres equivalentes (ej. "Pan Hamburguesa" vs "Pan de hamburguesa")
-  // prefiriendo el ID canónico para que Gemini no reparta líneas del mismo producto en 2 IDs.
-  const byNameKey = new Map();
-  for (const ins of byId.values()) {
-    const key = normalizeNameKey(ins.nombre) || ins.id;
-    const prev = byNameKey.get(key);
-    if (!prev) {
-      byNameKey.set(key, ins);
-    } else if (CANONICAL_IDS.has(ins.id) && !CANONICAL_IDS.has(prev.id)) {
-      byNameKey.set(key, ins);
-    }
-  }
-  return [...byNameKey.values()];
+  return [...byId.values()];
 }
 
 function buildPrompt(insumos) {
@@ -111,7 +77,7 @@ function buildPrompt(insumos) {
     '   - Si son paquetes/bolsas/cajas de un producto empacado (ej. "2 PAN HAMB BIMBO", "2 PAQ SALCHICHA"), usa unidad_ticket="paq" y cantidad_ticket=2.',
     '   - Si son piezas individuales sueltas, usa unidad_ticket="pza".',
     '4. "es_insumo": true SOLO si el artículo corresponde claramente a uno de los insumos del catálogo anterior; false si es un gasto general (verduras frescas que no estén en el catálogo, aceite, gas, hielo, desechables no listados, limpieza o compras personales).',
-    '5. "insumo_id": si "es_insumo" es true, devuelve EXACTAMENTE el "id" del catálogo que mejor coincida. Si "es_insumo" es false, devuelve null.',
+    '5. "insumo_id": si "es_insumo" es true, devuelve EXACTAMENTE el "id" del catálogo que mejor coincida. Si hay variantes parecidas (ej. 2 tipos de pan de hamburguesa), elige la más cercana al texto del ticket y, si hay duda, marca requiere_revision=true. Si "es_insumo" es false, devuelve null.',
     '6. "cantidad_stock": cantidad numérica convertida a la "unidad_inventario" EXACTA de ese insumo:',
     '   - Si unidad_inventario es "g": convierte kg → g multiplicando por 1000 (ej. 1.43 kg → 1430, 0.940 kg → 940, 2 kg → 2000).',
     '   - Si unidad_inventario es "ml": convierte L → ml multiplicando por 1000 (ej. 1.5 L → 1500).',
@@ -119,7 +85,8 @@ function buildPrompt(insumos) {
     '     * DEBE ser un número ENTERO de piezas reales.',
     '     * Si el ticket indica piezas por paquete (ej. "2 PAQ PAN 8 PZ" o "16 PZ"), multiplica y devuelve el total de piezas (ej. 16).',
     '     * Si el ticket muestra paquetes (ej. "2 PAN HAMBURGUESA" a ~$60-$70 c/u) pero NO indica cuántas piezas trae el paquete, pon unidad_ticket="paq", requiere_revision=true y explica en nota_revision que se confirme el total de piezas por paquete.',
-    '     * PROHIBIDO devolver kilos decimales (como 1.43 o 1.05) ni gramos (como 940 o 785) como si fueran "pza". Si el ticket viene por peso (kg o g) y el insumo del catálogo está en "pza", marca requiere_revision=true y explica en nota_revision el peso exacto del ticket (ej. "En ticket viene por peso: 1.05 kg, pero el insumo está en pza").',
+    '     * Caso especial TOCINO (rebanadas/tiras): en inventario "tocino" se cuenta por tiras/rebanadas ("pza"). Si el ticket muestra tocino por peso (ej. "1.050 KG" o "500 G"), estima tiras enteras (~32 tiras por kg, ej. 1.05 kg ≈ 34), marca requiere_revision=true y anota el peso real en nota_revision para confirmar las tiras.',
+    '     * PROHIBIDO devolver kilos decimales (como 1.43 o 1.05) ni gramos (como 940 o 785) como si fueran "pza". Para otros artículos por peso (kg o g) cuyo insumo esté en "pza", marca requiere_revision=true y explica en nota_revision el peso exacto del ticket.',
     '   - Si "es_insumo" es false, devuelve 0.',
     '7. "requiere_revision" y "nota_revision": marca requiere_revision=true si hay desajuste entre unidad del ticket (kg/g) y unidad del inventario (pza), o si hay ambigüedad entre paquetes y piezas. Si todo es claro, requiere_revision=false y nota_revision=null.',
     '8. "categoria_gasto": sugiere entre "Verdura", "Gas", "Aceite", "Hielo", "Desechables", "Otro":',
@@ -182,10 +149,18 @@ function normalizeGeminiPayload(parsed, insumos) {
 
         // Guardrail 3: insumo en piezas (pza) nunca debe guardar pesos (kg/g) ni decimales sin revisión
         if (matchedIns.unidad === 'pza') {
+          const isTocino = matchedIns.id === 'tocino' || /tocino/i.test(matchedIns.nombre);
           if (unidad_ticket === 'kg' || unidad_ticket === 'g') {
             requiere_revision = true;
             const pesoTxt = cantidad_ticket > 0 ? `${cantidad_ticket} ${unidad_ticket}` : unidad_ticket;
-            if (!nota_revision) {
+            if (isTocino && cantidad_ticket > 0) {
+              const kg = unidad_ticket === 'kg' ? cantidad_ticket : (cantidad_ticket / 1000);
+              const estTiras = Math.max(1, Math.round(kg * 32));
+              if (!Number.isInteger(cantidad_stock) || cantidad_stock > 200 || Math.abs(cantidad_stock - cantidad_ticket) < 0.05) {
+                cantidad_stock = estTiras;
+              }
+              nota_revision = `Comprado por peso (${pesoTxt}). Estimado ~${estTiras} tiras/rebanadas; ajusta si contaste otra cantidad.`;
+            } else if (!nota_revision) {
               nota_revision = `El ticket viene por peso (${pesoTxt}), pero "${matchedIns.nombre}" está en pza. Conviértelo a gramos (g) o captura piezas enteras.`;
             }
           } else if (!Number.isInteger(cantidad_stock)) {

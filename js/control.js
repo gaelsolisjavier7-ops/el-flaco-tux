@@ -36,7 +36,8 @@ import {
   anularMovimiento,
   guardarInsumo,
   guardarReceta,
-  fusionarInsumos
+  fusionarInsumos,
+  eliminarInsumo
 } from './control-db.js';
 
 const $ = id => document.getElementById(id);
@@ -974,28 +975,31 @@ $('form-compra').addEventListener('submit', async e => {
 // 2B. ESCANEO DE TICKETS CON IA (COMPRESIÓN + CONFIRMACIÓN BATCH)
 // =========================================================================
 const TICKET_EXPENSE_CATEGORIES = ['Verdura', 'Gas', 'Aceite', 'Hielo', 'Desechables', 'Otro'];
-const INSUMO_STOPWORDS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'para', 'en', 'a', 'con']);
 const CANONICAL_INSUMO_IDS = new Set(INITIAL_INSUMOS.map(i => i.id));
 const WEIGHT_KEYWORDS = [
   'cebolla', 'tomate', 'jitomate', 'lechuga', 'chile', 'jalapeno', 'cilantro',
   'limon', 'aguacate', 'papa', 'papas', 'queso asadero', 'queso fundir',
-  'carne molida', 'molida', 'jamon', 'tocino', 'harina', 'azucar', 'sal', 'tajin'
+  'carne molida', 'molida', 'harina', 'azucar', 'sal', 'tajin'
 ];
+
+function isSlicedByStripInsumo(ins) {
+  if (!ins) return false;
+  if (ins.id === 'tocino') return true;
+  const norm = normalizeExactInsumoName(ins.nombre);
+  return norm.includes('tocino');
+}
 const LIQUID_KEYWORDS = [
   'salsa', 'aceite', 'aderezo', 'ranch', 'bbq', 'buffalo', 'catsup',
   'mostaza', 'mayonesa', 'leche', 'crema', 'agua', 'refresco'
 ];
 
-function normalizeInsumoKey(text) {
+function normalizeExactInsumoName(text) {
   return String(text || '')
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter(w => w && !INSUMO_STOPWORDS.has(w))
-    .map(w => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w))
-    .join(' ');
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function suggestUnitForName(nombre) {
@@ -1025,7 +1029,7 @@ function isLikelyWeightInsumo(ins) {
 function findDuplicateInsumoGroups(insumos) {
   const groups = new Map();
   for (const ins of insumos) {
-    const key = normalizeInsumoKey(ins.nombre);
+    const key = normalizeExactInsumoName(ins.nombre);
     if (!key) continue;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(ins);
@@ -1042,20 +1046,6 @@ function findDuplicateInsumoGroups(insumos) {
     result.push({ key, items: list });
   }
   return result;
-}
-
-function getCanonicalInsumosForAI(insumos) {
-  const byKey = new Map();
-  for (const ins of insumos) {
-    const key = normalizeInsumoKey(ins.nombre) || ins.id;
-    const prev = byKey.get(key);
-    if (!prev) {
-      byKey.set(key, ins);
-    } else if (CANONICAL_INSUMO_IDS.has(ins.id) && !CANONICAL_INSUMO_IDS.has(prev.id)) {
-      byKey.set(key, ins);
-    }
-  }
-  return [...byKey.values()].map(i => ({ id: i.id, nombre: i.nombre, unidad: i.unidad }));
 }
 
 async function compressImageToBase64(file, maxWidth = 1200, quality = 0.75) {
@@ -1277,14 +1267,26 @@ function openTicketConfirmModal(ticketData) {
     const cant = Number(row.cantidad) || 0;
 
     if (unit === 'pza') {
-      if (row.unidadTicket === 'kg' || row.unidadTicket === 'g') {
+      if ((row.unidadTicket === 'kg' || row.unidadTicket === 'g') && !row.stripsConfirmed) {
         const pesoTxt = row.cantidadTicket > 0 ? `${row.cantidadTicket} ${row.unidadTicket}` : row.unidadTicket;
+        if (isSlicedByStripInsumo(ins)) {
+          return {
+            kind: 'bacon_weight_to_strips',
+            text: row.notaRevision || `Comprado por peso (${pesoTxt}). Confirma cuántas tiras/rebanadas de tocino son en total.`
+          };
+        }
         return {
           kind: 'weight_in_pza',
           text: row.notaRevision || `El ticket viene por peso (${pesoTxt}), pero "${ins.nombre}" está en pza.`
         };
       }
       if (cant > 0 && !Number.isInteger(cant)) {
+        if (isSlicedByStripInsumo(ins)) {
+          return {
+            kind: 'bacon_weight_to_strips',
+            text: `"${ins.nombre}" se cuenta por tiras enteras (pza), no en decimales (${cant}). Elige o escribe las tiras.`
+          };
+        }
         return {
           kind: 'decimal_pza',
           text: `"${ins.nombre}" está en piezas (pza) pero tiene cantidad decimal (${cant}). Cámbialo a gramos (g) o captura piezas enteras.`
@@ -1406,7 +1408,32 @@ function openTicketConfirmModal(ticketData) {
           }
 
           const actionBtns = [];
-          if (warn.kind === 'weight_in_pza' || warn.kind === 'decimal_pza') {
+          if (warn.kind === 'bacon_weight_to_strips') {
+            const grams = computeSuggestedGrams(row);
+            const kg = grams / 1000;
+            const opts = [
+              { label: `~${Math.max(1, Math.round(kg * 28))} tiras (gruesas)`, val: Math.max(1, Math.round(kg * 28)) },
+              { label: `~${Math.max(1, Math.round(kg * 32))} tiras (estándar)`, val: Math.max(1, Math.round(kg * 32)), primary: true },
+              { label: `~${Math.max(1, Math.round(kg * 38))} tiras (delgadas)`, val: Math.max(1, Math.round(kg * 38)) }
+            ];
+            opts.forEach(opt => {
+              actionBtns.push(
+                el('button', {
+                  type: 'button',
+                  className: 'ticket-fix-btn' + (opt.primary ? '' : ' soft'),
+                  text: opt.label,
+                  onClick: () => {
+                    row.cantidad = opt.val;
+                    row.stripsConfirmed = true;
+                    row.requiereRevision = false;
+                    qtyInput.value = String(opt.val);
+                    refreshRowState();
+                    updateSummary();
+                  }
+                })
+              );
+            });
+          } else if (warn.kind === 'weight_in_pza' || warn.kind === 'decimal_pza') {
             const grams = computeSuggestedGrams(row);
             actionBtns.push(
               el('button', {
@@ -1613,7 +1640,11 @@ async function handleTicketFileChange(file) {
 
   try {
     const imageBase64 = await compressImageToBase64(file, 1200, 0.75);
-    const insumosPayload = getCanonicalInsumosForAI(state.insumos);
+    const insumosPayload = state.insumos.map(i => ({
+      id: i.id,
+      nombre: i.nombre,
+      unidad: i.unidad
+    }));
 
     const res = await fetch('/api/escanear-ticket', {
       method: 'POST',
@@ -1872,10 +1903,10 @@ function openInsumoModal(existing = null) {
       const nombre = nombreInput.value.trim();
       if (!nombre) return toast('Escribe un nombre');
       if (isNew) {
-        const key = normalizeInsumoKey(nombre);
-        const dup = state.insumos.find(i => normalizeInsumoKey(i.nombre) === key);
+        const key = normalizeExactInsumoName(nombre);
+        const dup = state.insumos.find(i => normalizeExactInsumoName(i.nombre) === key);
         if (dup) {
-          return toast(`Ya existe "${dup.nombre}" (${dup.unidad}). Edítalo en lugar de duplicarlo.`);
+          return toast(`Ya existe "${dup.nombre}" (${dup.unidad}). Usa un nombre diferente o edítalo.`);
         }
       }
       saveBtn.disabled = true;
@@ -1908,10 +1939,63 @@ function openInsumoModal(existing = null) {
       el('label', { className: 'field' }, el('span', { text: 'Stock actual' }), stockInput),
       el('label', { className: 'field' }, el('span', { text: 'Stock mínimo' }), minInput)
     ),
-    saveBtn
+    saveBtn,
+    !isNew
+      ? el('button', {
+          type: 'button',
+          className: 'btn btn-danger full',
+          text: 'Eliminar insumo',
+          onClick: () => confirmDeleteInsumo(existing)
+        })
+      : null
   );
 
   openModal(isNew ? 'Nuevo insumo' : existing.nombre, form);
+}
+
+function confirmDeleteInsumo(ins) {
+  const recetasConInsumo = [];
+  for (const [prodId, ings] of state.recetas.entries()) {
+    if (ings.some(i => i.insumoId === ins.id)) recetasConInsumo.push(prodId);
+  }
+
+  const warningText = recetasConInsumo.length
+    ? `Se eliminará "${ins.nombre}" del inventario y también se quitará de ${recetasConInsumo.length} receta(s). El historial de gastos en Corte se conserva.`
+    : `Se eliminará "${ins.nombre}" del inventario. El historial de gastos en Corte se conserva.`;
+
+  const delBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-danger btn-lg full',
+    text: `Sí, eliminar "${ins.nombre}"`,
+    onClick: async () => {
+      delBtn.disabled = true;
+      delBtn.textContent = 'Eliminando…';
+      try {
+        const res = await eliminarInsumo(ins.id);
+        closeModal();
+        const recTxt = res.recetasActualizadas > 0
+          ? ` · ${res.recetasActualizadas} receta(s) actualizadas`
+          : '';
+        toast(`Insumo eliminado: ${ins.nombre}${recTxt}`);
+      } catch (err) {
+        console.error('[Eliminar insumo] Error:', err);
+        toast('No se pudo eliminar el insumo.');
+        delBtn.disabled = false;
+        delBtn.textContent = `Sí, eliminar "${ins.nombre}"`;
+      }
+    }
+  });
+
+  openModal('¿Eliminar insumo?', [
+    el('p', { text: warningText }),
+    delBtn,
+    el('button', {
+      type: 'button',
+      className: 'btn btn-soft full',
+      text: 'Cancelar',
+      onClick: () => openInsumoModal(ins)
+    })
+  ]);
 }
 
 function openInventoryCleanupModal() {
@@ -2003,6 +2087,46 @@ function openInventoryCleanupModal() {
 
     for (const ins of weightIssues) {
       const stockNum = Number(ins.stock_actual) || 0;
+      const isBacon = isSlicedByStripInsumo(ins);
+
+      if (isBacon) {
+        const estTiras = stockNum > 0 && stockNum < 25
+          ? Math.max(1, Math.round(stockNum * 32))
+          : Math.max(1, Math.round(stockNum));
+        const fixBaconBtn = el('button', {
+          type: 'button',
+          className: 'btn btn-dark btn-sm',
+          text: `Guardar ${estTiras} tiras`,
+          onClick: async () => {
+            fixBaconBtn.disabled = true;
+            fixBaconBtn.textContent = 'Guardando…';
+            try {
+              await guardarInsumo(ins.id, {
+                ...ins,
+                unidad: 'pza',
+                stock_actual: estTiras
+              });
+              toast(`${ins.nombre} corregido a ${estTiras} pza (tiras)`);
+              closeModal();
+            } catch (err) {
+              console.error('[Tocino] Error:', err);
+              toast('No se pudo actualizar.');
+              fixBaconBtn.disabled = false;
+            }
+          }
+        });
+        nodes.push(
+          el('div', { className: 'dup-option' },
+            el('div', null,
+              el('strong', { text: ins.nombre }),
+              el('small', { text: `Actual: ${ins.stock_actual} pza (decimal) · Se mantiene en tiras (pza)` })
+            ),
+            fixBaconBtn
+          )
+        );
+        continue;
+      }
+
       const convertedStock = (stockNum > 0 && stockNum < 25 && !Number.isInteger(stockNum))
         ? Math.round(stockNum * 1000)
         : Math.round(stockNum);
